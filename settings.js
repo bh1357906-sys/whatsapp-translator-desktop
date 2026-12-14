@@ -126,6 +126,7 @@ function collect() {
     voiceAutoTranslate: $('voiceAutoTranslate').checked,
     imageTranslate: $('imageTranslate').checked,
     sendKey: $('sendKey').value,
+    trFontSize: $('trFontSize').value,
     quickPhrases: $('quickPhrases').value,
     monthlyTokenBudget: parseInt($('monthlyTokenBudget').value, 10) || 0,
     budgetFallback: $('budgetFallback').checked,
@@ -217,6 +218,7 @@ function showUsage() {
   $('voiceAutoTranslate').checked = s.voiceAutoTranslate !== false;
   $('imageTranslate').checked = s.imageTranslate !== false;
   $('sendKey').value = s.sendKey === 'ctrlEnter' ? 'ctrlEnter' : 'enter';
+  $('trFontSize').value = ['s', 'm', 'l', 'xl'].includes(s.trFontSize) ? s.trFontSize : 'm';
   $('quickPhrases').value = s.quickPhrases || '';
   $('monthlyTokenBudget').value = s.monthlyTokenBudget || 0;
   $('budgetFallback').checked = !!s.budgetFallback;

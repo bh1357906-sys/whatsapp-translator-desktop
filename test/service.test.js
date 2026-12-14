@@ -269,3 +269,22 @@ test('发送：只有全角标点时本地换掉，不调接口；译文不合�
     globalThis.fetch = realFetch;
   }
 });
+
+test('译文字号：默认“标准”，设置页可以改，乱填的值当成“标准”；页面拿得到这个设置', async () => {
+  const store = {};
+  const storage = { loadJSON: async (n, f) => (n in store ? store[n] : f), saveJSON: async (n, v) => (store[n] = v) };
+  const svc = S.createService({ storage });
+  assert.equal((await svc.publicView()).trFontSize, 'm');
+  await svc.settingsHandlers['st:set']({ trFontSize: 'xl' });
+  assert.equal((await svc.publicView()).trFontSize, 'xl');
+  assert.equal(store.settings.trFontSize, 'xl');
+  await svc.settingsHandlers['st:set']({ trFontSize: '99px; color: red' });
+  assert.equal((await svc.publicView()).trFontSize, 'm');
+  // 页面自己改不了它（只能在设置页改）
+  await svc.pageHandlers['tr:patch-settings']({ trFontSize: 's' });
+  assert.equal((await svc.publicView()).trFontSize, 'm');
+  // 老的设置文件里没有这一项 → 用默认的“标准”
+  const store2 = { settings: { engine: 'deepseek', engineV2: true, apiKeys: { deepseek: 'k' } } };
+  const svc2 = S.createService({ storage: { loadJSON: async (n, f) => (n in store2 ? store2[n] : f), saveJSON: async (n, v) => (store2[n] = v) } });
+  assert.equal((await svc2.publicView()).trFontSize, 'm');
+});

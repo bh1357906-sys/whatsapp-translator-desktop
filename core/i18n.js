@@ -9,6 +9,12 @@
   'use strict';
 
   const EN = {
+  "译文字号": "Translation text size",
+  "小（以前的大小）": "Small (the old size)",
+  "标准": "Standard",
+  "大": "Large",
+  "特大": "Extra large",
+  "消息下面那一行译文的大小。保存后马上生效，不用重启。": "The size of the translation shown under each message. Takes effect as soon as you save — no restart needed.",
   "注意：这个型号不能关掉“思考”，翻译会慢一些、贵一些": "Note: this model cannot turn off “thinking”, so translations will be slower and cost more",
   "OpenAI（ChatGPT）": "OpenAI (ChatGPT)",
   "OpenAI（官方定于 2027-01-06 停用这项服务，之后请改用 ElevenLabs）": "OpenAI (this service is scheduled to shut down on 2027-01-06 — use ElevenLabs after that)",

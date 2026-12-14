@@ -117,6 +117,8 @@ const BASE_DEFAULTS = {
   uiLang: 'zh',
   // 发送键：enter = 回车发送（默认）；ctrlEnter = Ctrl+回车发送、回车换行（Telegram / WhatsApp 里可以这样设置）
   sendKey: 'enter',
+  // 译文字号：s = 13px（0.9.11 及以前的大小）、m = 15px（默认）、l = 17px、xl = 19px
+  trFontSize: 'm',
   // 常用语：每行一条，输入框里打 / 弹出
   quickPhrases: '',
   // 图片翻译（截图、报价单等）
@@ -145,7 +147,7 @@ const BASE_DEFAULTS = {
 };
 
 const PAGE_PATCH_KEYS = ['defaultTheirLang', 'autoTranslateIncoming', 'autoTranslateSend', 'showOwnTranslation', 'toolbarPos', 'useContext', 'autoDetectLang', 'previewBeforeSend', 'voiceTranslate', 'voiceAutoOnPlay', 'voiceAutoTranslate', 'imageTranslate'];
-const SETTINGS_KEYS = ['engine', 'apiKeys', 'apiBase', 'model', 'myLang', 'defaultTheirLang', 'autoTranslateIncoming', 'autoTranslateSend', 'showOwnTranslation', 'glossary', 'useContext', 'autoDetectLang', 'previewBeforeSend', 'sttEngine', 'sttApiBase', 'sttModel', 'voiceTranslate', 'voiceAutoOnPlay', 'voiceAutoTranslate', 'uiLang', 'sendKey', 'quickPhrases', 'imageTranslate', 'monthlyTokenBudget', 'budgetFallback', 'apiProxy', 'closeToTray', 'notifyTranslated', 'voiceSend', 'ttsEngine', 'ttsApiBase', 'ttsModel', 'ttsVoice', 'ttsSpeed', 'ttsStyle', 'elVoice', 'elVoices', 'elStability'];
+const SETTINGS_KEYS = ['engine', 'apiKeys', 'apiBase', 'model', 'myLang', 'defaultTheirLang', 'autoTranslateIncoming', 'autoTranslateSend', 'showOwnTranslation', 'glossary', 'useContext', 'autoDetectLang', 'previewBeforeSend', 'sttEngine', 'sttApiBase', 'sttModel', 'voiceTranslate', 'voiceAutoOnPlay', 'voiceAutoTranslate', 'uiLang', 'sendKey', 'trFontSize', 'quickPhrases', 'imageTranslate', 'monthlyTokenBudget', 'budgetFallback', 'apiProxy', 'closeToTray', 'notifyTranslated', 'voiceSend', 'ttsEngine', 'ttsApiBase', 'ttsModel', 'ttsVoice', 'ttsSpeed', 'ttsStyle', 'elVoice', 'elVoices', 'elStability'];
 
 // 支持看图的引擎（DeepSeek 目前不支持）
 const VISION_ENGINES = new Set(['openai', 'gemini', 'custom']);
@@ -1768,6 +1770,7 @@ function createService({ storage, extraDefaults, extraPageKeys, onSettingsChange
         if (p && p[k] !== undefined) clean[k] = p[k];
       });
       if (clean.sendKey !== undefined && !['enter', 'ctrlEnter'].includes(clean.sendKey)) clean.sendKey = 'enter';
+      if (clean.trFontSize !== undefined && !['s', 'm', 'l', 'xl'].includes(clean.trFontSize)) clean.trFontSize = 'm';
       if (clean.monthlyTokenBudget !== undefined) clean.monthlyTokenBudget = Math.max(0, parseInt(clean.monthlyTokenBudget, 10) || 0);
       if (clean.apiProxy !== undefined) {
         const ap = clean.apiProxy && typeof clean.apiProxy === 'object' ? clean.apiProxy : { type: 'none' };

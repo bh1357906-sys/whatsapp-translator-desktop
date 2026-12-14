@@ -83,17 +83,22 @@ function errText(err) {
   return m.replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 }
 
+// 译文那一行：
+//   · 字号默认 15px（0.9.11 及以前是 13px）；设置 → 行为 → 译文字号 可以改（见 applyFontSize，改的是 --trx-fs 这个变量）
+//   · 字是近黑色，底是自己的浅绿色（不透明）。以前是灰字 + 半透明底，字发虚，而且底色会跟着气泡的颜色变。
+//     现在这一行自带底色和字色，不管聊天软件把气泡换成什么颜色（深色主题、彩色聊天主题…）都看得清
+//   · 认得出是深色主题时（WhatsApp 的 .dark、Telegram 的 .night）换成深底浅字；认不出来就还是浅底黑字，照样看得清
 const CSS = `
-.wa-tr-line{display:block;margin:4px 0 2px;padding:5px 10px;font-size:13px;line-height:1.45;color:#54656f;
-  background:rgba(0,168,132,.08);border-left:3px solid #00a884;border-radius:0 8px 8px 0;white-space:pre-wrap;
+.wa-tr-line{display:block;margin:4px 0 2px;padding:6px 10px;font-size:var(--trx-fs,15px);line-height:1.5;color:#111b21;font-weight:400;font-style:normal;
+  background:#eaf7f3;border-left:3px solid #00a884;border-radius:0 8px 8px 0;white-space:pre-wrap;
   word-break:break-word;max-width:100%;box-sizing:border-box;user-select:text;cursor:text;font-family:inherit}
 .wa-tr-line.wa-tr-out{border-left:none;border-right:3px solid #25d366;border-radius:8px 0 0 8px;text-align:right}
 .wa-tr-line.wa-tr-pending{opacity:.55;font-style:italic}
-.wa-tr-line.wa-tr-error{color:#c62828;background:rgba(198,40,40,.08);border-color:#c62828;cursor:pointer}
-.wa-tr-line.wa-tr-voice-btn{cursor:pointer;display:inline-block;color:#00a884;font-weight:600}
+.wa-tr-line.wa-tr-error{color:#b71c1c;background:#fcecea;border-color:#c62828;cursor:pointer}
+.wa-tr-line.wa-tr-voice-btn{cursor:pointer;display:inline-block;color:#00806a;font-weight:600}
 .wa-tr-line.wa-tr-voice-btn:hover{background:rgba(0,168,132,.18)}
-.wa-tr-line .trx-vt{font-size:12px;color:#8696a0;margin-bottom:2px}
-.wa-tr-line.wa-tr-img-btn{cursor:pointer;display:inline-block;color:#0984e3;font-weight:600;border-color:#0984e3;background:rgba(9,132,227,.08)}
+.wa-tr-line .trx-vt{font-size:.88em;opacity:.72;margin-bottom:2px}
+.wa-tr-line.wa-tr-img-btn{cursor:pointer;display:inline-block;color:#0a6ebd;font-weight:600;border-color:#0984e3;background:#eaf4fd}
 .wa-tr-line.wa-tr-img-btn:hover{background:rgba(9,132,227,.18)}
 .wa-tr-line.wa-tr-manual{border-left-style:double}
 .wa-tr-line .trx-fb{display:none;position:absolute;right:6px;top:3px;gap:4px}
@@ -109,7 +114,7 @@ const CSS = `
 #trx-quick .trx-q{padding:8px 12px;cursor:pointer;border-bottom:1px solid #f0f2f5;white-space:pre-wrap;word-break:break-word}
 #trx-quick .trx-q:hover,#trx-quick .trx-q.trx-cur{background:#e7f8f2}
 #trx-quick .trx-qh{padding:6px 12px;font-size:11px;color:#8696a0;background:#f7f9fa;position:sticky;top:0}
-.dark .wa-tr-line,.night .wa-tr-line{color:#d1d7db;background:rgba(0,168,132,.16)}
+.dark .wa-tr-line,.night .wa-tr-line{color:#e9edef;background:#1d3d3a}
 #trx-bar{position:fixed;right:14px;bottom:110px;z-index:2147483000;display:flex;flex-direction:column-reverse;gap:10px}
 #trx-bar button.trx-fab{width:44px;height:44px;border-radius:50%;border:none;cursor:pointer;color:#fff;
   font-size:15px;font-weight:700;box-shadow:0 3px 10px rgba(0,0,0,.3);display:flex;align-items:center;justify-content:center;
@@ -2605,8 +2610,27 @@ function createTranslatorUI(adapter, gate) {
   }
 
   // ---------------- 设置 ----------------
+  // 译文字号（设置 → 行为 → 译文字号）：单独放在一个 <style> 里，只定一个变量 --trx-fs；
+  // 改设置时只换这一个数，页面上已有的译文马上跟着变。这个 <style> 万一没了，译文就用样式表里写的默认 15px。
+  // “标准”= 不比聊天软件自己的正文小：WhatsApp 正文 14.2px → 15px；Telegram 正文 16px → 16px（见 TG 适配器的 trFontPx）
+  const FONT_PX = adapter.trFontPx || { s: 13, m: 15, l: 17, xl: 19 };
+  let sizeStyle = null;
+  function applyFontSize(v) {
+    try {
+      const css = ':root{--trx-fs:' + (FONT_PX[v] || FONT_PX.m) + 'px}';
+      if (!sizeStyle || !sizeStyle.isConnected) {
+        document.querySelectorAll('style#trx-size').forEach((x) => x.remove()); // 插件更新前的旧脚本留下的
+        sizeStyle = document.createElement('style');
+        sizeStyle.id = 'trx-size';
+        (document.head || document.documentElement).appendChild(sizeStyle);
+      }
+      if (sizeStyle.textContent !== css) sizeStyle.textContent = css;
+    } catch (_) {}
+  }
+
   function applySettings(s) {
     i18n.setLang(s.uiLang);
+    applyFontSize(s.trFontSize);
     const uiChanged = settings && s.uiLang !== settings.uiLang;
     const myLangChanged = settings && s.myLang !== settings.myLang;
     const enabledChanged =
@@ -2676,6 +2700,7 @@ function createTranslatorUI(adapter, gate) {
     }
     settings = loaded;
     i18n.setLang(settings.uiLang);
+    applyFontSize(settings.trFontSize);
     chatLang = settings.defaultTheirLang;
     try {
       const t = await ipcRenderer.invoke('tr:get-tones');

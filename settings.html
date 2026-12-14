@@ -21,7 +21,9 @@
   button.secondary { background: #fff; color: #333; border: 1px solid #ccc; }
   details { margin-top: 12px; }
   summary { cursor: pointer; font-size: 13px; color: #555; }
-  #status { margin-top: 10px; font-size: 13px; min-height: 18px; white-space: pre-wrap; }
+  /* “测试连接”“保存”这些按钮的结果：钉在窗口底部，不管页面滚到哪儿都看得见（以前在页面最底下，点了测试要自己往下翻才看得到） */
+  #status { position: sticky; bottom: 0; margin-top: 10px; padding: 9px 12px; font-size: 13px; line-height: 1.5; white-space: pre-wrap; background: #fff; border: 1px solid #cfd8dc; border-radius: 8px; box-shadow: 0 -2px 10px rgba(0,0,0,.12); }
+  #status:empty { display: none; }
   .ok { color: #00a884; } .err { color: #c62828; }
 </style>
 </head>
@@ -65,6 +67,14 @@
 <label class="check"><input type="checkbox" id="useContext"> 结合前几条消息翻译（更准确，费用略增）</label>
 <label class="check"><input type="checkbox" id="imageTranslate"> 图片消息下面显示「🖼 翻译图片」（截图、报价单；翻译引擎是 DeepSeek 时会自动改用填了 Key 的 OpenAI / Gemini 来看图）</label>
 <div class="hint">草稿里没有中文时（直接打外语、或用了助手建议）会原样发送，不再翻译。翻译失败时消息不会发出。对方消息里出现疑似“给 AI 下指令”的内容时，发送前会强制预览一次。</div>
+<label for="trFontSize">译文字号</label>
+<select id="trFontSize">
+  <option value="s">小（以前的大小）</option>
+  <option value="m">标准</option>
+  <option value="l">大</option>
+  <option value="xl">特大</option>
+</select>
+<div class="hint">消息下面那一行译文的大小。保存后马上生效，不用重启。</div>
 <label for="sendKey">聊天软件里的发送键</label>
 <select id="sendKey">
   <option value="enter">回车发送（默认）</option>
