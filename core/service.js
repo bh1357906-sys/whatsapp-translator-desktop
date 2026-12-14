@@ -5,25 +5,47 @@
 const lang = require('./lang');
 const { T, setLang } = require('./i18n');
 
+// 翻译引擎。0.9.11 起主引擎是 OpenAI（做 ChatGPT 的那家），DeepSeek 做备用：
+// 两个都填了 Key 时，主引擎出错（没填 Key、余额不足、连不上……）会自动改用另一个，见 createService 里的 runModel。
+// 模型名以各家官方文档为准（2026-12 核对）：
+//   OpenAI：gpt-6.1-terra（中间一档，每百万 token 输入 1 美元 / 输出 5 美元）；小一档的 gpt-6-luna 便宜约 10 倍，大一档的 gpt-6.2-sol 贵 1 倍。
+//           旧的 gpt-4o-mini 官方定于 2027-01-14 停用
+//   DeepSeek：官方文档现在只列 deepseek-flash / deepseek-v4-pro；我们一直在用的旧名字 deepseek-chat 目前还能用，
+//             所以先保持不动，等它真被关掉时自动换成 deepseek-flash（见 MODEL_CHAIN）
 const ENGINE_PRESETS = {
-  deepseek: { label: 'DeepSeek', apiBase: 'https://api.deepseek.com', model: 'deepseek-chat' },
-  openai: { label: 'OpenAI', apiBase: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
-  gemini: { label: 'Google Gemini', apiBase: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-2.5-flash' },
-  custom: { label: '自定义（OpenAI 兼容接口）', apiBase: '', model: '' },
+  openai: { label: 'OpenAI（ChatGPT）', short: 'OpenAI', apiBase: 'https://api.openai.com/v1', model: 'gpt-6.1-terra' },
+  deepseek: { label: 'DeepSeek', short: 'DeepSeek', apiBase: 'https://api.deepseek.com', model: 'deepseek-chat' },
+  gemini: { label: 'Google Gemini', short: 'Gemini', apiBase: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-2.5-flash' },
+  custom: { label: '自定义（OpenAI 兼容接口）', short: '自定义接口', apiBase: '', model: '' },
 };
 
+// 默认模型被服务商停用、或者这个账号用不了时，按顺序换成排在它后面的（只往更便宜的方向换，不会偷偷换成更贵的）。
+// 只有服务商明确说“没有这个模型”时才换，换了以后本次运行内记住，并在日志和页面上提示
+const MODEL_CHAIN = {
+  openai: ['gpt-6.1-terra', 'gpt-6-luna'],
+  deepseek: ['deepseek-chat', 'deepseek-flash'],
+};
+// 官方文档里已经写明“停用”的旧名字：接口对它报“请求有问题”（400 / 422）但没说清原因时，也换成新名字试一次
+const RETIRED_NAMES = new Set(['deepseek-chat', 'deepseek-reasoner']);
+
 // 语音转文字（语音消息 / 说中文）：OpenAI 兼容的 /audio/transcriptions 接口
-// DeepSeek 不支持语音，需要另外填一个 OpenAI 或 Groq 的 Key
+// DeepSeek 不支持语音。默认用 Groq（便宜）；填了 OpenAI 的 Key 时，Groq 出错会自动改用 OpenAI（反过来也一样）
+// OpenAI 的 gpt-4o-mini-transcribe / whisper-1 官方定于 2027-02-26 停用，现在的型号是 gpt-transcribe
 const STT_PRESETS = {
-  openai: { label: 'OpenAI（和翻译共用 OpenAI 的 Key）', apiBase: 'https://api.openai.com/v1', model: 'gpt-4o-mini-transcribe', keyName: 'openai' },
-  groq: { label: 'Groq（Whisper，很便宜，有免费额度）', apiBase: 'https://api.groq.com/openai/v1', model: 'whisper-large-v3-turbo', keyName: 'stt_groq' },
-  custom: { label: '自定义（OpenAI 兼容接口）', apiBase: '', model: 'whisper-1', keyName: 'stt_custom' },
+  openai: { label: 'OpenAI（和翻译共用 OpenAI 的 Key）', short: 'OpenAI', apiBase: 'https://api.openai.com/v1', model: 'gpt-transcribe', keyName: 'openai' },
+  groq: { label: 'Groq（Whisper，很便宜，有免费额度）', short: 'Groq', apiBase: 'https://api.groq.com/openai/v1', model: 'whisper-large-v3-turbo', keyName: 'stt_groq' },
+  custom: { label: '自定义（OpenAI 兼容接口）', short: '自定义接口', apiBase: '', model: 'whisper-1', keyName: 'stt_custom' },
+};
+const STT_MODEL_CHAIN = {
+  openai: ['gpt-transcribe', 'gpt-4o-mini-transcribe'],
+  groq: ['whisper-large-v3-turbo', 'whisper-large-v3'],
 };
 
 // 文字转语音（发语音条）：OpenAI 的 /audio/speech；gpt-4o-mini-tts 支持用一段话描述说话风格，听起来更像真人
+// 注意：OpenAI 官方定于 2027-01-06 停用 gpt-4o-mini-tts / tts-1，替代品要走另一套实时接口，这里没有接；到时候请用 ElevenLabs
 const TTS_PRESETS = {
   elevenlabs: { label: 'ElevenLabs（最像真人，可克隆自己的声音，推荐）', apiBase: 'https://api.elevenlabs.io', model: 'eleven_v3', keyName: 'elevenlabs' },
-  openai: { label: 'OpenAI（和翻译共用 OpenAI 的 Key）', apiBase: 'https://api.openai.com/v1', model: 'gpt-4o-mini-tts', keyName: 'openai' },
+  openai: { label: 'OpenAI（官方定于 2027-01-06 停用这项服务，之后请改用 ElevenLabs）', apiBase: 'https://api.openai.com/v1', model: 'gpt-4o-mini-tts', keyName: 'openai' },
   custom: { label: '自定义（OpenAI 兼容接口）', apiBase: '', model: 'tts-1', keyName: 'tts_custom' },
 };
 // ElevenLabs：各语言的代码，以及 multilingual_v2 / flash_v2_5 支持的语言（不支持的自动改用 v3）
@@ -68,7 +90,7 @@ const STT_LANG = {
 };
 
 const BASE_DEFAULTS = {
-  engine: 'deepseek',
+  engine: 'openai',
   apiKeys: {},
   apiBase: '',
   model: '',
@@ -299,12 +321,63 @@ function createQueue(concurrency) {
 }
 
 // ---------------- 调用模型 ----------------
-function friendlyHttpError(status, body) {
+// 把各家接口返回的错误内容拆出来。OpenAI / DeepSeek / Groq：{ error: { message, type, param, code } }；Gemini：[{ error: { code, message, status } }]
+function parseApiError(bodyText) {
+  const raw = String(bodyText || '');
+  let e = null;
+  try {
+    const j = JSON.parse(raw);
+    e = Array.isArray(j) ? j[0] && j[0].error : j && j.error !== undefined ? j.error : j;
+  } catch (_) {}
+  if (typeof e === 'string') return { param: '', code: '', type: '', message: e };
+  const o = e && typeof e === 'object' ? e : {};
+  return {
+    param: typeof o.param === 'string' ? o.param : '',
+    code: o.code === undefined || o.code === null ? '' : String(o.code),
+    type: typeof o.type === 'string' ? o.type : typeof o.status === 'string' ? o.status : '',
+    message: typeof o.message === 'string' ? o.message : raw,
+  };
+}
+
+// 服务商说“没有这个模型”（停用了、名字不对、或这个账号没有权限用）
+const MODEL_GONE_RE =
+  /model_not_found|model_decommissioned|model not exist|invalid model|unknown model|verified to use the model|(?:model|模型)(?:(?!\.\s)[^\n]){0,100}?(?:does not exist|doesn'?t exist|not found|not available|unavailable|deprecated|decommissioned|retired|no longer|shut ?down|do(?:es)? not have access|not supported|不存在|已下线|已停用)/i;
+function isModelGone(status, info) {
+  if (![400, 403, 404, 410, 422].includes(status)) return false;
+  return MODEL_GONE_RE.test(info.code + ' ' + info.message);
+}
+
+// 错误归类（决定要不要重试、要不要换模型 / 换引擎，以及提示怎么写）：
+//   region 服务商不支持所在地区 · balance 没钱了 · auth Key 不对 · model 没有这个模型 · rate 太频繁 · server 服务商自己出错 · bad 其它“请求有问题”
+function httpKind(status, info) {
+  const blob = (info.code + ' ' + info.type + ' ' + info.message).toLowerCase();
+  if (/unsupported_country|country, region, or territory/.test(blob)) return 'region';
+  if (status === 402 || /insufficient_quota|insufficient balance|exceeded your current quota|billing_hard_limit|billing_not_active/.test(blob)) return 'balance';
+  if (status === 401) return 'auth';
+  if (isModelGone(status, info) || status === 404) return 'model';
+  if (status === 403) return 'auth';
+  if (status === 429) return 'rate';
+  if (status >= 500) return 'server';
+  return 'bad';
+}
+
+// kind / model 可以不传（语音、ElevenLabs 那边沿用老的写法）
+function friendlyHttpError(status, body, kind, model) {
+  if (kind === 'region') return T('服务商不支持你现在的网络所在的地区（HTTP {0}），要在“设置 → API 请求代理”里填一个支持地区的代理', status);
+  if (kind === 'balance' && status !== 402) return T('账户余额不足 / 还没有充值（HTTP {0}）', status);
+  if (kind === 'model' && model) return T('模型 {0} 不存在，或这个账号用不了它（HTTP {1}）', model, status);
   if (status === 401 || status === 403) return T('API Key 无效或没有权限（HTTP {0}）', status);
   if (status === 402) return T('账户余额不足（HTTP 402）');
   if (status === 404) return T('接口地址或模型名错误（HTTP 404）');
   if (status === 429) return T('请求太频繁 / 额度用完（HTTP 429）');
   return 'HTTP ' + status + ': ' + String(body || '').slice(0, 160);
+}
+
+function apiError(message, kind, status) {
+  const err = new Error(message);
+  err.kind = kind;
+  if (status) err.status = status;
+  return err;
 }
 
 // 接口地址检查：只允许 https（本机地址可以 http），防止 Key 被明文发出去
@@ -340,45 +413,190 @@ async function doFetch(url, init) {
   return fetch(url, { ...init, body });
 }
 
+// ---- 各家接口对请求参数的要求不一样（官方文档，2026-12 核对）----
+//   OpenAI 的 GPT-5 / GPT-6 系列：不认 max_tokens，要写 max_completion_tokens；默认会先“思考”再回答（又慢又贵），
+//     翻译用不着，用 reasoning_effort: none 关掉；温度这类参数不发，用它自己的默认值——
+//     这些型号只在不思考时才接受这类参数，而且线上出过“带了非默认值就返回服务器错误”的问题
+//   DeepSeek 的新名字（deepseek-flash / deepseek-v4-pro）：默认开着思考，用 thinking: { type: disabled } 关掉
+//   其它（DeepSeek 的旧名字 deepseek-chat、Gemini、自定义接口……）：老写法，和 0.9.10 发出去的请求一模一样
+// 这里只是“第一次怎么发”。接口要是明确说某个参数不接受，会换个写法立刻重发并记住（见 adaptQuirks），
+// 所以哪家以后再改规矩，多半也能自己适应，不用等更新
+function quirksFor(cfg) {
+  const name = String(cfg.model || '').toLowerCase().replace(/^.*\//, ''); // 有的中转站写成 openai/gpt-6.1-terra
+  if (/^(gpt-([5-9]|\d\d)|o\d)/.test(name)) return { family: 'reasoning', tokenParam: 'max_completion_tokens', temperature: false, effort: /^o\d/.test(name) ? 'low' : 'none' };
+  if (cfg.engine === 'deepseek' && !RETIRED_NAMES.has(name)) return { family: 'legacy', tokenParam: 'max_tokens', thinkingOff: true };
+  return { family: 'legacy', tokenParam: 'max_tokens' };
+}
+function quirksOf(cfg, mem) {
+  if (!mem) return quirksFor(cfg);
+  const key = cfg.apiBase + '|' + cfg.model;
+  let q = mem.quirks.get(key);
+  if (!q) mem.quirks.set(key, (q = quirksFor(cfg)));
+  return q;
+}
+function memLog(mem, entry) {
+  if (mem && mem.log) {
+    try {
+      mem.log(entry);
+    } catch (_) {}
+  }
+}
+
+function chatBody(cfg, o, q) {
+  const body = {
+    model: cfg.model,
+    messages: [...(o.system ? [{ role: 'system', content: o.system }] : []), { role: 'user', content: o.userContent || o.prompt }],
+  };
+  if (q.temperature !== false) body.temperature = o.temperature === undefined ? 0.3 : o.temperature;
+  if (q.tokenParam) {
+    // 思考没关掉（或关不掉）时，“思考”的字数也算在上限里，要多留余量，不然一个字都输出不了
+    const base = o.maxTokens || 2048;
+    const thinking = q.family === 'reasoning' && q.effort !== 'none';
+    body[q.tokenParam] = q.bigCap ? Math.max(base * 4, 8192) : thinking ? base + 6000 : base;
+  }
+  if (q.effort) body.reasoning_effort = q.effort;
+  if (q.thinkingOff) body.thinking = { type: 'disabled' };
+  body.stream = false;
+  return body;
+}
+
+// 接口返回 400 / 422 并点名了某个参数：改掉这个参数，返回一句说明（调用方会立刻重发）；认不出是哪个参数就返回 null
+function adaptQuirks(q, sent, info) {
+  const named = (name) => info.param === name || new RegExp('(^|[^a-z_])' + name + '([^a-z_]|$)', 'i').test(info.message);
+  const tried = q.triedTokenParams || (q.triedTokenParams = []);
+  for (const name of ['max_tokens', 'max_completion_tokens']) {
+    if (!(name in sent) || !named(name)) continue;
+    if (!tried.includes(name)) tried.push(name);
+    const other = name === 'max_tokens' ? 'max_completion_tokens' : 'max_tokens';
+    q.tokenParam = tried.includes(other) ? null : other; // 两种写法都不认 → 不限制字数
+    return name + ' → ' + (q.tokenParam || '不限制');
+  }
+  if ('temperature' in sent && named('temperature')) {
+    q.temperature = false;
+    return '不发 temperature';
+  }
+  if ('reasoning_effort' in sent && (named('reasoning_effort') || /reasoning[._ ]effort/i.test(info.param + ' ' + info.message))) {
+    // 有的型号不能完全不思考：退一步用最低的一档；这一档也不认就不发这个参数
+    q.effort = sent.reasoning_effort === 'none' ? 'low' : null;
+    return 'reasoning_effort → ' + (q.effort || '不发');
+  }
+  if ('thinking' in sent && named('thinking')) {
+    q.thinkingOff = false;
+    return '不发 thinking';
+  }
+  return null;
+}
+// 请求里有没有带“新写法”的参数（老写法只有 model / messages / temperature / max_tokens / stream）
+const hasNewParams = (sent) => 'reasoning_effort' in sent || 'thinking' in sent || 'max_completion_tokens' in sent;
+// 最朴素的写法：老接口 = 0.9.10 的写法；新型号 = 只发消息，其它全用它的默认值
+function plainQuirks(q) {
+  return q.family === 'reasoning' ? { family: 'reasoning', tokenParam: null, temperature: false, effort: null, plain: true } : { family: 'legacy', tokenParam: 'max_tokens', thinkingOff: false, thinkingTried: true, plain: true };
+}
+function setQuirks(q, next) {
+  Object.keys(q).forEach((k) => delete q[k]);
+  Object.assign(q, next);
+}
+
 // userContent：字符串，或 OpenAI 风格的内容数组（识图时带 image_url）
-async function rawCall(cfg, { system, prompt, userContent, temperature, timeoutMs, maxTokens, retries }) {
-  if (!cfg.apiKey) throw new Error('NO_KEY');
-  if (!cfg.apiBase || !cfg.model) throw new Error(T('未配置接口地址或模型（设置 → 高级）'));
+// mem（可选）：本次运行里学到的东西 { quirks: Map, log(entry) }，由 createService 持有
+async function rawCall(cfg, opts, mem) {
+  const { system, prompt, timeoutMs, retries } = opts;
+  if (!cfg.apiKey) throw apiError('NO_KEY', 'nokey');
+  if (!cfg.apiBase || !cfg.model) throw apiError(T('未配置接口地址或模型（设置 → 高级）'), 'config');
   checkApiBase(cfg.apiBase);
+  const q = quirksOf(cfg, mem);
   const timeout = timeoutMs || 30000;
   const maxRetry = retries === undefined ? 2 : retries;
+
+  // 发一次请求。接口说某个参数不接受时换个写法立刻重发（最多换 4 次，不占重试次数）
+  async function exchange() {
+    // 认不出是哪个参数时：退回最朴素的写法试一次。试成了才记住；没成说明问题不在参数上，报最初那个错，写法不变
+    let trial = null;
+    for (let n = 0; ; n++) {
+      const sent = chatBody(cfg, opts, trial ? trial.plain : q);
+      const res = await doFetch(cfg.apiBase + '/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + cfg.apiKey },
+        body: JSON.stringify(sent),
+        signal: AbortSignal.timeout(timeout),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (trial) {
+          setQuirks(q, trial.plain);
+          memLog(mem, { kind: 'engine', ev: 'adapt', engine: cfg.engine, model: cfg.model, change: '退回最朴素的写法', why: trial.err.message });
+        }
+        return { data, sent };
+      }
+      const body = await res.text().catch(() => '');
+      if (trial) throw trial.err;
+      const info = parseApiError(body);
+      const kind = httpKind(res.status, info);
+      const err = apiError(friendlyHttpError(res.status, body, kind, cfg.engine === 'custom' ? '' : cfg.model), kind, res.status);
+      err.retryable = kind === 'rate' || kind === 'server';
+      if ((res.status === 400 || res.status === 422) && kind === 'bad' && n < 4) {
+        const change = adaptQuirks(q, sent, info);
+        if (change) {
+          memLog(mem, { kind: 'engine', ev: 'adapt', engine: cfg.engine, model: cfg.model, change, why: info.message.slice(0, 160) });
+          continue;
+        }
+        if (hasNewParams(sent)) {
+          trial = { plain: plainQuirks(q), err };
+          continue;
+        }
+      }
+      throw err;
+    }
+  }
+
+  // 请求里除了消息内容以外的部分（用来判断“现在的写法和刚才发出去的是不是一样”）
+  const shape = (body) => JSON.stringify({ ...body, messages: 0 });
+  // 从返回里取出译文；顺便看它有没有“思考”
+  async function ask() {
+    const { data, sent } = await exchange();
+    const choice = (data.choices && data.choices[0]) || {};
+    const msg = choice.message || {};
+    const u = data.usage || {};
+    const text = String(msg.content || '').trim();
+    const reasoned = !!(msg.reasoning_content && String(msg.reasoning_content).trim()) || ((u.completion_tokens_details && u.completion_tokens_details.reasoning_tokens) || 0) > 0;
+    // DeepSeek：没让它思考它却思考了（服务商把默认值改了）→ 之后的请求明确关掉，翻译不需要
+    if (reasoned && cfg.engine === 'deepseek' && q.family === 'legacy' && !q.thinkingOff && !q.thinkingTried && !/reason/i.test(cfg.model)) {
+      q.thinkingOff = true;
+      q.thinkingTried = true;
+      memLog(mem, { kind: 'engine', ev: 'adapt', engine: cfg.engine, model: cfg.model, change: '发现它在思考，之后发 thinking: disabled' });
+    }
+    const tokens = u.total_tokens || Math.ceil((String(system || '').length + String(prompt || '').length + text.length) / 2);
+    return { text, tokens, model: cfg.model, capHit: !text && (choice.finish_reason === 'length' || reasoned), refusal: !text && !!msg.refusal, shape: shape(sent) };
+  }
+
   let lastErr;
   for (let attempt = 0; attempt <= maxRetry; attempt++) {
     if (attempt > 0) await sleep(attempt === 1 ? 1200 : 3500);
     try {
-      const res = await doFetch(cfg.apiBase + '/chat/completions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + cfg.apiKey },
-        body: JSON.stringify({
-          model: cfg.model,
-          messages: [...(system ? [{ role: 'system', content: system }] : []), { role: 'user', content: userContent || prompt }],
-          temperature: temperature === undefined ? 0.3 : temperature,
-          max_tokens: maxTokens || 2048,
-          stream: false,
-        }),
-        signal: AbortSignal.timeout(timeout),
-      });
-      if (!res.ok) {
-        const body = await res.text().catch(() => '');
-        const err = new Error(friendlyHttpError(res.status, body));
-        err.retryable = res.status === 429 || res.status >= 500;
+      let r = await ask();
+      // 字数上限被“思考”占满了，一个字都没输出：放宽上限（之后也一直用放宽的上限），马上再来一次。
+      // 同时发出去的好几条会一起撞上这件事：只要现在的写法已经和这一条发出去时不一样了（别的那条先改了），这一条也马上重发
+      if (r.capHit) {
+        if (!q.bigCap) {
+          q.bigCap = true;
+          memLog(mem, { kind: 'engine', ev: 'adapt', engine: cfg.engine, model: cfg.model, change: '放宽字数上限' });
+        }
+        if (shape(chatBody(cfg, opts, q)) !== r.shape) r = await ask();
+      }
+      if (r.refusal) throw apiError(T('模型拒绝处理这条内容'), 'refusal');
+      if (!r.text) {
+        // 空的回答不能当成“翻译好了”：以前会被当成“不用翻译”，这条消息就悄悄没了译文
+        const err = apiError(T('模型没有返回内容'), 'empty');
+        err.retryable = true;
         throw err;
       }
-      const data = await res.json();
-      const text = String((data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || '').trim();
-      const tokens = (data.usage && data.usage.total_tokens) || Math.ceil((String(system || '').length + String(prompt || '').length + text.length) / 2);
-      return { text, tokens };
+      return { text: r.text, tokens: r.tokens, model: r.model };
     } catch (err) {
       if (err && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
-        lastErr = new Error(T('请求超时（{0} 秒）', Math.round(timeout / 1000)));
+        lastErr = apiError(T('请求超时（{0} 秒）', Math.round(timeout / 1000)), 'timeout');
         lastErr.retryable = true;
-      } else if (err && err.retryable === undefined && err.message !== 'NO_KEY' && !/未配置|接口地址/.test(err.message)) {
-        lastErr = new Error(T('网络错误：') + ((err.cause && err.cause.code) || err.message));
+      } else if (err && err.kind === undefined) {
+        lastErr = apiError(T('网络错误：') + ((err.cause && err.cause.code) || err.message), 'network');
         lastErr.retryable = true;
       } else {
         lastErr = err;
@@ -387,6 +605,51 @@ async function rawCall(cfg, { system, prompt, userContent, temperature, timeoutM
     }
   }
   throw lastErr;
+}
+
+// 默认模型被停用 / 这个账号用不了时，这个引擎还能换成哪些模型（只往后换）
+function modelChain(table, cfg) {
+  const chain = table[cfg.engine];
+  if (!chain) return [cfg.model];
+  const i = chain.indexOf(cfg.model);
+  return [cfg.model, ...(i >= 0 ? chain.slice(i + 1) : chain)];
+}
+
+// 一个引擎：模型没了就换下一个，并记住（mem.swap，本次运行内有效）。
+// run(cfg) 真正去调接口；返回 { value, swapped }，swapped 说明这次是不是换了模型
+async function withModelChain(table, prefix, cfg, mem, run) {
+  const chain = modelChain(table, cfg);
+  const key = prefix + cfg.engine + '|' + cfg.model;
+  const known = mem && mem.swap ? mem.swap.get(key) : null;
+  const start = known ? Math.max(0, chain.indexOf(known.to)) : 0;
+  let firstErr = null;
+  for (let i = start; i < chain.length; i++) {
+    const c = i === 0 ? cfg : { ...cfg, model: chain[i] };
+    try {
+      const value = await run(c);
+      if (i === 0) return { value, swapped: null };
+      const swapped = { from: cfg.model, to: chain[i], msg: firstErr ? firstErr.message : (known && known.msg) || '' };
+      if (firstErr && mem && mem.swap) {
+        mem.swap.set(key, { to: chain[i], msg: firstErr.message });
+        memLog(mem, { kind: 'engine', ev: 'model-swap', engine: prefix + cfg.engine, from: cfg.model, to: chain[i], why: firstErr.message });
+      }
+      return { value, swapped };
+    } catch (err) {
+      // 明确说“没有这个模型”；或者是官方已宣布停用的旧名字、接口又报了个说不清的“请求有问题”
+      const gone = err && (err.kind === 'model' || (err.kind === 'bad' && RETIRED_NAMES.has(c.model)));
+      if (!gone || i === chain.length - 1) throw firstErr || err;
+      if (!firstErr) firstErr = err;
+    }
+  }
+  throw firstErr;
+}
+async function callEngine(cfg, opts, mem) {
+  const r = await withModelChain(MODEL_CHAIN, '', cfg, mem, (c) => rawCall(c, opts, mem));
+  return { ...r.value, swapped: r.swapped };
+}
+async function transcribeEngine(cfg, opts, mem) {
+  const r = await withModelChain(STT_MODEL_CHAIN, 'stt:', cfg, mem, (c) => rawTranscribe(c, opts));
+  return { text: r.value, model: r.swapped ? r.swapped.to : cfg.model, swapped: r.swapped };
 }
 
 // ---------------- 语音转文字 ----------------
@@ -438,41 +701,55 @@ function silentWav() {
 }
 
 async function rawTranscribe(cfg, { bytes, ext, language, timeoutMs }) {
-  if (!cfg.apiKey) throw new Error('NO_STT_KEY');
-  if (!cfg.apiBase || !cfg.model) throw new Error(T('未配置语音识别的接口地址或模型（设置 → 语音）'));
+  if (!cfg.apiKey) throw apiError('NO_STT_KEY', 'nokey');
+  if (!cfg.apiBase || !cfg.model) throw apiError(T('未配置语音识别的接口地址或模型（设置 → 语音）'), 'config');
   checkApiBase(cfg.apiBase);
   const timeout = timeoutMs || 60000;
+  // OpenAI 的 gpt-transcribe 自己判断语言，官方文档说旧的 language 参数换成了别的写法 → 不发
+  const drop = new Set(/(^|\/)gpt-transcribe/i.test(cfg.model) ? ['language'] : []);
   let lastErr;
   for (let attempt = 0; attempt <= 1; attempt++) {
     if (attempt > 0) await sleep(1500);
     try {
       const type = { ogg: 'audio/ogg', webm: 'audio/webm', wav: 'audio/wav', m4a: 'audio/mp4', mp3: 'audio/mpeg' }[ext] || 'application/octet-stream';
-      const parts = [
-        { name: 'file', filename: 'voice.' + ext, type, bytes },
-        { name: 'model', value: cfg.model },
-        { name: 'response_format', value: 'json' },
-      ];
-      if (language) parts.push({ name: 'language', value: language });
-      const res = await doFetch(cfg.apiBase + '/audio/transcriptions', {
-        method: 'POST',
-        headers: { Authorization: 'Bearer ' + cfg.apiKey },
-        body: { parts },
-        signal: AbortSignal.timeout(timeout),
-      });
-      if (!res.ok) {
+      for (;;) {
+        const parts = [
+          { name: 'file', filename: 'voice.' + ext, type, bytes },
+          { name: 'model', value: cfg.model },
+        ];
+        if (!drop.has('response_format')) parts.push({ name: 'response_format', value: 'json' });
+        if (language && !drop.has('language')) parts.push({ name: 'language', value: language });
+        const res = await doFetch(cfg.apiBase + '/audio/transcriptions', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer ' + cfg.apiKey },
+          body: { parts },
+          signal: AbortSignal.timeout(timeout),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          return String((data && data.text) || '').trim();
+        }
         const body = await res.text().catch(() => '');
-        const err = new Error(T('语音识别：') + friendlyHttpError(res.status, body));
-        err.retryable = res.status === 429 || res.status >= 500;
+        const info = parseApiError(body);
+        const kind = httpKind(res.status, info);
+        // 接口点名说某个可有可无的参数不接受：去掉它立刻重发
+        if ((res.status === 400 || res.status === 422) && kind === 'bad') {
+          const bad = parts.map((x) => x.name).find((n) => (n === 'language' || n === 'response_format') && (info.param === n || new RegExp('(^|[^a-z_])' + n + '([^a-z_]|$)', 'i').test(info.message)));
+          if (bad) {
+            drop.add(bad);
+            continue;
+          }
+        }
+        const err = apiError(T('语音识别：') + friendlyHttpError(res.status, body, kind, cfg.engine === 'custom' ? '' : cfg.model), kind, res.status);
+        err.retryable = kind === 'rate' || kind === 'server';
         throw err;
       }
-      const data = await res.json();
-      return String((data && data.text) || '').trim();
     } catch (err) {
       if (err && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
-        lastErr = new Error(T('语音识别超时（{0} 秒）', Math.round(timeout / 1000)));
+        lastErr = apiError(T('语音识别超时（{0} 秒）', Math.round(timeout / 1000)), 'timeout');
         lastErr.retryable = true;
-      } else if (err && err.retryable === undefined && err.message !== 'NO_STT_KEY' && !/未配置|接口地址/.test(err.message)) {
-        lastErr = new Error(T('语音识别网络错误：') + ((err.cause && err.cause.code) || err.message));
+      } else if (err && err.kind === undefined) {
+        lastErr = apiError(T('语音识别网络错误：') + ((err.cause && err.cause.code) || err.message), 'network');
         lastErr.retryable = true;
       } else {
         lastErr = err;
@@ -682,7 +959,8 @@ function imageSystemPrompt(myLang, opts) {
 //   saveJSON(name, value)    → Promise
 //   encrypt?(text) → string, decrypt?(text) → string   （可选，用于加密保存 API Key）
 //   hashBytes?(Uint8Array) → string              （可选，Node 用 crypto 算音频 / 图片哈希，比字符串哈希快得多）
-function createService({ storage, extraDefaults, extraPageKeys, onSettingsChanged, appVersion }) {
+//   log?(entry)                                  （可选，宿主的诊断日志：引擎出错改用备用、模型被换掉等，不含聊天内容）
+function createService({ storage, extraDefaults, extraPageKeys, onSettingsChanged, appVersion, log }) {
   const defaults = { ...BASE_DEFAULTS, ...(extraDefaults || {}) };
   const pageKeys = new Set([...PAGE_PATCH_KEYS, ...(extraPageKeys || [])]);
   const queue = createQueue(3);
@@ -693,6 +971,48 @@ function createService({ storage, extraDefaults, extraPageKeys, onSettingsChange
   let cacheTimer = null;
   let usageTimer = null;
   let budgetState = null; // 'exceeded' | 'fallback' | null，最近一次调用时的预算状态
+
+  // 写诊断日志：同一件事隔一段时间才再记一次，免得把日志刷满
+  const loggedAt = new Map();
+  function emit(entry, everyMs) {
+    if (!log) return;
+    const key = [entry.ev, entry.engine, entry.model, entry.from, entry.to, entry.change, entry.err].join('|');
+    const now = Date.now();
+    if (now - (loggedAt.get(key) || 0) < (everyMs || 60000)) return;
+    if (loggedAt.size > 300) loggedAt.clear();
+    loggedAt.set(key, now);
+    try {
+      log(entry);
+    } catch (_) {}
+  }
+  // 本次运行里学到的东西：各模型接受哪些参数（quirks）、哪个模型被换成了哪个（swap）
+  const mem = { quirks: new Map(), swap: new Map(), log: (e) => emit(e) };
+  // 各引擎最近的出错情况：出错的先歇一会儿，这段时间直接用备用的，免得每条消息都先白等一次
+  const health = new Map(); // 引擎 → { fails, until, msg }
+  const HARD = new Set(['auth', 'region', 'balance', 'model', 'config']); // 一时半会儿好不了的
+  const SOFT = new Set(['rate', 'server', 'network', 'timeout']); // 可能马上就好的
+  const isDown = (id) => {
+    const h = health.get(id);
+    return !!h && h.until > Date.now();
+  };
+  function noteOk(id) {
+    const h = health.get(id);
+    if (!h) return;
+    health.delete(id);
+    if (h.until) emit({ kind: 'engine', ev: 'recovered', engine: id });
+  }
+  function noteFail(id, err) {
+    const kind = err && err.kind;
+    if (!HARD.has(kind) && !SOFT.has(kind)) return; // 只和这一条内容有关的错（被拒绝、内容为空……）不算引擎出问题
+    const h = health.get(id) || { fails: 0, until: 0, msg: '' };
+    h.fails++;
+    h.msg = String((err && err.message) || err);
+    h.kind = kind;
+    // Key 不对、没钱、地区不支持：歇 5 分钟。网络 / 超时 / 服务商出错：连着两次才歇，从 1 分钟起每次翻倍，最多 30 分钟
+    if (HARD.has(kind)) h.until = Date.now() + 5 * 60000;
+    else if (h.fails >= 2) h.until = Date.now() + Math.min(30, 2 ** (h.fails - 2)) * 60000;
+    health.set(id, h);
+  }
 
   // 大块二进制（音频 / 图片）的缓存键
   function bytesKey(prefix, extra, bytes) {
@@ -728,7 +1048,9 @@ function createService({ storage, extraDefaults, extraPageKeys, onSettingsChange
   function migrate(raw) {
     const s = { ...defaults, ...raw };
     s.apiKeys = decryptKeys(raw);
-    if (raw.apiKey && !s.apiKeys[s.engine]) s.apiKeys[s.engine] = raw.apiKey;
+    // 很早的版本只有一个 Key（那时默认引擎是 DeepSeek）
+    const oldEngine = ENGINE_PRESETS[raw.engine] ? raw.engine : 'deepseek';
+    if (raw.apiKey && !s.apiKeys[oldEngine]) s.apiKeys[oldEngine] = raw.apiKey;
     if (raw.theirLang && !raw.defaultTheirLang) s.defaultTheirLang = raw.theirLang;
     delete s.apiKey;
     delete s.theirLang;
@@ -737,6 +1059,12 @@ function createService({ storage, extraDefaults, extraPageKeys, onSettingsChange
     s.zhOkByContact = { ...(raw.zhOkByContact || {}) };
     s.hardGuard = true; // 护栏不能关
     if (!ENGINE_PRESETS[s.engine]) s.engine = 'deepseek';
+    // 0.9.11：主翻译引擎换成 OpenAI。升级上来的电脑如果用的还是原来默认的 DeepSeek（没改过模型名），自动改成 OpenAI，只做这一次；
+    // 之后在设置里选什么就是什么。没填 OpenAI 的 Key 之前照旧用 DeepSeek 翻译（见 backupConfig），所以这一步不会让任何人翻译不了
+    if (!raw.engineV2) {
+      if (s.engine === 'deepseek' && !s.model) s.engine = 'openai';
+      s.engineV2 = true;
+    }
     return s;
   }
 
@@ -746,8 +1074,15 @@ function createService({ storage, extraDefaults, extraPageKeys, onSettingsChange
       const raw = (await storage.loadJSON('settings', {})) || {};
       settings = migrate(raw);
       setLang(settings.uiLang);
-      // 旧版明文 Key → 立刻加密保存
-      if (storage.encrypt && (raw.apiKey || (raw.apiKeys && Object.values(raw.apiKeys).some(Boolean)))) await persist();
+      // 旧版明文 Key → 立刻加密保存；引擎刚按 0.9.11 的规则改过 → 也存下来，下次不再改。
+      // 两种情况下什么都不存（存了反而会弄丢东西；不存的话最多是下次启动再改一次引擎）：
+      //   · 读到的设置是空的——可能是第一次用，也可能是设置文件这一下没读出来（被杀毒软件占着），这时候存就是拿默认值盖掉原来的设置
+      //   · 文件里加密保存的 Key 这次有没解开的（系统加密暂时用不了 / 出错），这时候存就把没解开的 Key 从文件里抹掉了
+      const enc = raw.apiKeysEnc && typeof raw.apiKeysEnc === 'object' ? raw.apiKeysEnc : {};
+      const allKeysRead = Object.keys(enc).every((k) => !enc[k] || !!settings.apiKeys[k]);
+      const plainKeys = storage.encrypt && (raw.apiKey || (raw.apiKeys && Object.values(raw.apiKeys).some(Boolean)));
+      const engineChanged = !raw.engineV2 && Object.keys(raw).length > 0;
+      if ((plainKeys || engineChanged) && allKeysRead) await persist().catch(() => {});
     }
     return settings;
   }
@@ -774,6 +1109,11 @@ function createService({ storage, extraDefaults, extraPageKeys, onSettingsChange
     if (p.langByContact) next.langByContact = { ...cur.langByContact, ...p.langByContact };
     settings = next;
     setLang(next.uiLang);
+    // 改了 Key / 引擎 / 模型 / 代理：之前记下的“哪个引擎在出错、哪个模型被换掉了”作废，马上按新设置重新试
+    if (['apiKeys', 'engine', 'model', 'apiBase', 'apiProxy', 'sttEngine', 'sttModel', 'sttApiBase'].some((k) => k in p)) {
+      health.clear();
+      mem.swap.clear();
+    }
     await persist();
     return next;
   }
@@ -791,6 +1131,14 @@ function createService({ storage, extraDefaults, extraPageKeys, onSettingsChange
     };
   }
 
+  // 备用引擎：OpenAI 和 DeepSeek 互为备用（另一个也填了 Key 才有）。
+  // Gemini / 自定义接口不自动换，免得把聊天内容发到用户没打算用的地方
+  function backupConfig(s, api) {
+    const other = api.engine === 'openai' ? 'deepseek' : api.engine === 'deepseek' ? 'openai' : null;
+    if (!other || !(s.apiKeys && s.apiKeys[other])) return null;
+    return apiConfig(s, other);
+  }
+
   function sttConfig(s) {
     const e = STT_PRESETS[s.sttEngine] ? s.sttEngine : 'groq';
     const preset = STT_PRESETS[e];
@@ -801,6 +1149,14 @@ function createService({ storage, extraDefaults, extraPageKeys, onSettingsChange
       model: s.sttModel || preset.model,
       apiKey: (s.apiKeys && s.apiKeys[preset.keyName]) || '',
     };
+  }
+  // 语音识别的备用：Groq 和 OpenAI 互为备用（另一个也填了 Key 才有）
+  function sttBackupConfig(s, cfg) {
+    const other = cfg.engine === 'groq' ? 'openai' : cfg.engine === 'openai' ? 'groq' : null;
+    if (!other) return null;
+    const preset = STT_PRESETS[other];
+    const apiKey = (s.apiKeys && s.apiKeys[preset.keyName]) || '';
+    return apiKey ? { engine: other, apiBase: preset.apiBase, model: preset.model, apiKey } : null;
   }
 
   // 当前语音服务可选的声音列表
@@ -888,12 +1244,13 @@ function createService({ storage, extraDefaults, extraPageKeys, onSettingsChange
     return out;
   }
 
-  // 识图用哪个引擎：当前引擎能看图就用它；不能（DeepSeek）就自动用填了 Key 的 OpenAI / Gemini
+  // 识图用哪个引擎：当前引擎能看图（并且填了 Key）就用它；不能（DeepSeek，或主引擎还没填 Key）就自动用填了 Key 的 OpenAI / Gemini；
+  // 都没有就是“不能识图”（页面会提示要填哪个 Key）
   function visionEngine(s) {
     const cur = ENGINE_PRESETS[s.engine] ? s.engine : 'deepseek';
     if (VISION_ENGINES.has(cur) && s.apiKeys && s.apiKeys[cur]) return cur;
     for (const e of ['openai', 'gemini']) if (s.apiKeys && s.apiKeys[e]) return e;
-    return VISION_ENGINES.has(cur) ? cur : null;
+    return null;
   }
 
   // 预算：返回实际该用的翻译配置，并记录状态（超出 / 已切到 DeepSeek）
@@ -921,8 +1278,8 @@ function createService({ storage, extraDefaults, extraPageKeys, onSettingsChange
       hardGuard: true,
       appVersion: appVersion || '',
       apiProxyOn: !!(apiProxy && apiProxy.type && apiProxy.type !== 'none'),
-      hasKey: !!cfg.apiKey,
-      hasSttKey: !!sttConfig(s).apiKey,
+      hasKey: !!cfg.apiKey || !!backupConfig(s, cfg), // 主引擎没填 Key、但备用引擎填了 → 照样能翻译
+      hasSttKey: !!sttConfig(s).apiKey || !!sttBackupConfig(s, sttConfig(s)),
       canVision: !!visionEngine(s),
       visionEngine: visionEngine(s),
       quickPhraseList: parseQuickPhrases(s.quickPhrases),
@@ -945,15 +1302,56 @@ function createService({ storage, extraDefaults, extraPageKeys, onSettingsChange
     // 用整段音频算哈希：同一条语音不重复花钱
     const key = bytesKey('stt', [cfg.model, language], bytes);
     let transcript = c.get(key);
+    let notice = null;
     if (transcript === undefined) {
       const ext = audioExt(mime, bytes);
-      transcript = await queue.run(() => rawTranscribe(cfg, { bytes, ext, language }), 'high');
+      const got = await queue.run(() => runTranscribe(s, cfg, { bytes, ext, language }), 'high');
+      transcript = got.text;
+      notice = got.notice;
       cacheSet(key, transcript);
       recordUsage(0, 0);
     }
-    if (purpose === 'dictate' || !transcript) return { transcript, text: null, lang: null };
+    if (purpose === 'dictate' || !transcript) return { transcript, text: null, lang: null, notice };
     const r = await translate({ text: transcript, mode: 'read', context, account });
-    return { transcript, text: r && r.text ? r.text : null, lang: (r && r.lang) || null };
+    return { transcript, text: r && r.text ? r.text : null, lang: (r && r.lang) || null, notice: notice || (r && r.notice) || null };
+  }
+
+  // 语音识别：主服务 + 备用服务（和 runModel 是同一个思路）
+  async function runTranscribe(s, cfg, opts) {
+    const alt = sttBackupConfig(s, cfg);
+    const id = (c) => 'stt:' + c.engine;
+    const order = !alt ? [cfg] : !cfg.apiKey ? [alt] : isDown(id(cfg)) && !isDown(id(alt)) ? [alt, cfg] : [cfg, alt];
+    const errs = new Map();
+    for (let i = 0; i < order.length; i++) {
+      const c = order[i];
+      try {
+        const r = await transcribeEngine(c, opts, mem);
+        if (alt) noteOk(id(c));
+        let notice = null;
+        if (c !== cfg && cfg.apiKey) {
+          const h = health.get(id(cfg));
+          const pe = errs.get(cfg.engine);
+          const why = (pe && pe.message) || (h && h.msg) || '';
+          const err = (pe && pe.kind) || (h && h.kind) || '';
+          emit({ kind: 'engine', ev: 'stt-backup', engine: cfg.engine, to: c.engine, err, why }, 10 * 60000);
+          notice = { id: 'stt-down:' + cfg.engine + ':' + err, every: 6 * 3600000, text: T('{0} 的语音识别出错了：{2}。已自动改用 {1}', STT_PRESETS[cfg.engine].short, STT_PRESETS[c.engine].short, why) };
+        }
+        return { text: r.text, notice };
+      } catch (err) {
+        errs.set(c.engine, err);
+        if (alt) noteFail(id(c), err);
+        if (i < order.length - 1) continue;
+        emit({ kind: 'engine', ev: 'stt-fail', engine: cfg.engine, why: order.map((x) => x.engine + ': ' + String((errs.get(x.engine) || {}).message || '')).join(' | ') }, 5 * 60000);
+        if (order.length === 2) {
+          const a = errs.get(cfg.engine);
+          const b = errs.get(alt.engine);
+          const e = apiError(a.message + T('；备用的 {0} 也不行：{1}', STT_PRESETS[alt.engine].short, String(b.message).replace(T('语音识别：'), '')), a.kind, a.status);
+          throw e;
+        }
+        throw err;
+      }
+    }
+    throw new Error('unreachable');
   }
 
   // 图片 → 文字翻译（截图、报价单、聊天截图）。image：base64 / dataURL / 二进制
@@ -984,7 +1382,7 @@ function createService({ storage, extraDefaults, extraPageKeys, onSettingsChange
       { type: 'text', text: 'Translate all text in this image.' },
       { type: 'image_url', image_url: { url: 'data:' + type + ';base64,' + b64 } },
     ];
-    const r = await queue.run(() => rawCall(api, { system, prompt: '', userContent, timeoutMs: 60000, maxTokens: 3000, retries: 1, temperature: force ? 0.6 : 0.2 }), 'high');
+    const r = await queue.run(() => callEngine(api, { system, prompt: '', userContent, timeoutMs: 60000, maxTokens: 3000, retries: 1, temperature: force ? 0.6 : 0.2 }, mem), 'high');
     recordUsage(r.tokens, 0);
     let out = stripMarkers(r.text);
     if (/^\[?NO_TEXT\]?$/i.test(out)) out = '';
@@ -1048,14 +1446,83 @@ function createService({ storage, extraDefaults, extraPageKeys, onSettingsChange
     return { today: u.days[d] || { requests: 0, tokens: 0, chars: 0 }, month: sum, monthLabel: month };
   }
 
-  // 统一的模型调用入口（会计入用量）
-  // 统一的模型调用入口（会计入用量、应用预算）。account：账号级覆盖
-  async function callLLM(opts, priority, account) {
+  // 主引擎 + 备用引擎。返回 { text, tokens, notice }；notice 是要在页面上提示的话（用了备用引擎 / 换了模型），没有就是 null
+  //   · 主引擎没填 Key：直接用备用的
+  //   · 主引擎最近连着出错（见 noteFail）：先用备用的，过一会儿再试主引擎
+  //   · 其它情况：先试主引擎一次，不行马上换备用的
+  // 两个引擎发出去的提示词一样，译文一样要过后面的检查（译文里有中文就不发），所以换引擎不影响护栏
+  async function runModel(s, api, opts, allowBackup) {
+    const alt = allowBackup ? backupConfig(s, api) : null;
+    const order = !alt ? [api] : !api.apiKey ? [alt] : isDown(api.engine) && !isDown(alt.engine) ? [alt, api] : [api, alt];
+    const errs = new Map();
+    for (let i = 0; i < order.length; i++) {
+      const cfg = order[i];
+      const last = i === order.length - 1;
+      let o = opts;
+      if (order.length === 2) {
+        // 总的尝试次数和以前一样。主引擎只试一次，而且不等满原来的超时（25～30 秒），10 秒左右没回音就算它不行——
+        // 正常的翻译一两秒就回来了；主引擎所在的网络连不上时（请求发出去石沉大海），用户不用每次干等半分钟。
+        // 备用引擎把剩下的次数用完、按原来的时间等（主引擎在歇着的时候，它就是唯一在干活的）
+        const t = opts.timeoutMs || 30000;
+        o = cfg === api ? { ...opts, retries: 0, timeoutMs: Math.min(t, Math.max(10000, Math.round(t * 0.4))) } : { ...opts, retries: Math.max(0, (opts.retries === undefined ? 2 : opts.retries) - 1) };
+      }
+      try {
+        const r = await callEngine(cfg, o, mem);
+        if (alt) noteOk(cfg.engine);
+        return { text: r.text, tokens: r.tokens, notice: noticeOf(api, cfg, errs.get(api.engine), r.swapped) };
+      } catch (err) {
+        errs.set(cfg.engine, err);
+        if (alt) noteFail(cfg.engine, err);
+        if (!last) continue;
+        if (!(err && err.kind === 'nokey')) emit({ kind: 'engine', ev: 'fail', engine: api.engine, why: order.map((x) => x.engine + ': ' + String((errs.get(x.engine) || {}).message || '')).join(' | ') }, 5 * 60000);
+        if (order.length === 2) {
+          // 两个都不行：两边的原因都说出来，主引擎的在前
+          const a = errs.get(api.engine);
+          const b = errs.get(alt.engine);
+          throw apiError(ENGINE_PRESETS[api.engine].short + '：' + a.message + '；' + ENGINE_PRESETS[alt.engine].short + '：' + b.message, a.kind, a.status);
+        }
+        throw err;
+      }
+    }
+    throw new Error('unreachable');
+  }
+  function noticeOf(api, used, primaryErr, swapped) {
+    const P = ENGINE_PRESETS[api.engine].short;
+    const U = ENGINE_PRESETS[used.engine].short;
+    if (used.engine !== api.engine) {
+      if (!api.apiKey) {
+        emit({ kind: 'engine', ev: 'backup', engine: api.engine, to: used.engine, err: 'nokey' }, 6 * 3600000);
+        return { id: 'nokey:' + api.engine, every: 12 * 3600000, settings: true, text: T('主翻译引擎是 {0}，但这台电脑还没填 {0} 的 Key，现在仍用 {1} 翻译。向管理员要 Key，点“去设置”粘贴进去就行', P, U) };
+      }
+      const h = health.get(api.engine);
+      const why = (primaryErr && primaryErr.message) || (h && h.msg) || '';
+      const err = (primaryErr && primaryErr.kind) || (h && h.kind) || '';
+      // 同一种原因 10 分钟记一次日志、页面上 30 分钟提示一次；原因变了（比如从“连不上”变成“余额不足”）马上再记、再提示
+      emit({ kind: 'engine', ev: 'backup', engine: api.engine, to: used.engine, err, why }, 10 * 60000);
+      return { id: 'down:' + api.engine + ':' + err, every: 30 * 60000, settings: err === 'auth', text: T('{0} 出错了：{2}。已自动改用 {1} 翻译', P, U, why) };
+    }
+    // 换成了便宜一档的模型：让用户知道（多半是账号还没有这个模型的权限）。DeepSeek 的旧名字换新名字是同一个模型，不用打扰用户
+    if (swapped && api.engine === 'openai') return { id: 'swap:' + api.engine, every: 12 * 3600000, text: T('{0} 的模型 {1} 用不了（{3}），已自动改用 {2}', P, swapped.from, swapped.to, swapped.msg) };
+    return null;
+  }
+
+  // 统一的模型调用入口（会计入用量、应用预算、主引擎出错时用备用引擎）。account：账号级覆盖
+  async function callModel(opts, priority, account) {
     const s = withAccount(await load(), account);
     const api = await budgetedApiConfig(s);
-    const r = await queue.run(() => rawCall(api, opts), priority || 'high');
+    const allowBackup = budgetState !== 'fallback'; // 超预算后特意切到 DeepSeek 的，不再换回贵的
+    const r = await queue.run(() => runModel(s, api, opts, allowBackup), priority || 'high');
     recordUsage(r.tokens, String(opts.prompt || '').length);
-    return r.text;
+    return r;
+  }
+  async function callLLM(opts, priority, account) {
+    return (await callModel(opts, priority, account)).text;
+  }
+
+  // 缓存键里用哪个引擎的模型名：主引擎没填 Key、实际由备用引擎翻译时，用备用引擎的。
+  // 这样升级当天不会把以前翻过的消息全部重翻一遍；等填上主引擎的 Key，看到的消息会由主引擎重新翻译，而不是一直留着备用引擎的旧译文
+  function keyApi(s, api) {
+    return (!api.apiKey && budgetState !== 'fallback' && backupConfig(s, api)) || api;
   }
 
   // 阅读方向的缓存键（手动修正译文时也要用）
@@ -1067,12 +1534,19 @@ function createService({ storage, extraDefaults, extraPageKeys, onSettingsChange
   // force：不用缓存、换一种译法（用户点“不准”）
   async function translate({ text, mode, targetLang, priority, context, tone, account, force }) {
     const s = withAccount(await load(), account);
-    const api = await budgetedApiConfig(s);
+    const api = keyApi(s, await budgetedApiConfig(s)); // 只用来算缓存键；真正调哪个引擎由 callModel 决定
     const c = await cache();
     const src = String(text || '').trim();
     if (!src) return { text: null };
     const ctx = s.useContext && Array.isArray(context) ? context.slice(-6) : [];
     const gloss = parseGlossary(s.glossary);
+    // 这次翻译过程中服务这边有没有要提示用户的事（用了备用引擎、模型被换掉）
+    let notice = null;
+    const ask = (o, pr) =>
+      callModel(o, pr, account).then((r) => {
+        if (r.notice) notice = r.notice;
+        return r.text;
+      });
 
     if (mode === 'read' || mode === 'back') {
       if (mode === 'read' && !lang.needsReadTranslation(src, s.myLang)) return { text: null };
@@ -1089,15 +1563,14 @@ function createService({ storage, extraDefaults, extraPageKeys, onSettingsChange
       // detect 关着时，读取方向也在译文第一行请模型标一下原文语言，只为失败重试时能点明“原文是哪国语言”（这行标记不展示给用户）
       const tagLang = detect || mode === 'read';
       const run = (withCtx, temperature, srcLang) =>
-        callLLM(
+        ask(
           {
             system: readSystemPrompt(s.myLang, { hasContext: withCtx, glossary: g, detect: tagLang, srcLang }),
             prompt: buildUserContent(src, withCtx ? ctx : []),
             timeoutMs: 30000,
             temperature,
           },
-          mode === 'back' ? 'high' : priority || 'low',
-          account
+          mode === 'back' ? 'high' : priority || 'low'
         ).then((raw) => {
           const parts = tagLang ? splitLangTag(raw) : { text: String(raw || '').trim(), lang: null };
           return { out: stripMarkers(parts.text), lang: parts.lang }; // 原文语言：内部重试要用；是否据此自动切换聊天语言由下面的 detect 决定
@@ -1114,7 +1587,7 @@ function createService({ storage, extraDefaults, extraPageKeys, onSettingsChange
           }
           const v = { t: !r.out || (mode === 'read' && lang.looseEqual(r.out, src)) ? null : r.out, l: detect ? r.lang : null };
           cacheSet(key, v);
-          return { text: v.t, lang: v.l, budget: budgetState };
+          return { text: v.t, lang: v.l, budget: budgetState, notice };
         })
         .finally(() => {
           if (inflight.get(key) === p) inflight.delete(key);
@@ -1137,7 +1610,7 @@ function createService({ storage, extraDefaults, extraPageKeys, onSettingsChange
     if (out !== undefined && lang.validateOutgoing(src, out, target)) out = undefined; // 旧缓存里不合格的结果不用
     if (out === undefined) {
       const system = sendSystemPrompt(target, { tone: toneKey, hasContext: ctx.length > 0, glossary: g });
-      out = tidy(stripMarkers(await callLLM({ system, prompt: buildUserContent(src, ctx), timeoutMs: 25000, retries: 1, temperature: force ? 0.8 : undefined }, 'high', account)));
+      out = tidy(stripMarkers(await ask({ system, prompt: buildUserContent(src, ctx), timeoutMs: 25000, retries: 1, temperature: force ? 0.8 : undefined }, 'high')));
       let bad = lang.validateOutgoing(src, out, target);
       if (bad) {
         // 译文里混进了中文（或根本没翻）：明确告诉模型一个汉字都不许出现，温度 0 再来一次
@@ -1146,7 +1619,7 @@ function createService({ storage, extraDefaults, extraPageKeys, onSettingsChange
           (target === 'Japanese'
             ? ' IMPORTANT: the output must be natural Japanese that contains hiragana or katakana — never kanji only, never Chinese. Translate every part.'
             : ' IMPORTANT: the output must contain NO Chinese characters at all (not a single 汉字). Render every word, including names, places and product terms, in ' + lang.promptLangName(target) + ' or Latin letters. Never leave any part untranslated.');
-        out = tidy(stripMarkers(await callLLM({ system: strict, prompt: src, timeoutMs: 25000, retries: 1, temperature: 0 }, 'high', account)));
+        out = tidy(stripMarkers(await ask({ system: strict, prompt: src, timeoutMs: 25000, retries: 1, temperature: 0 }, 'high')));
         bad = lang.validateOutgoing(src, out, target);
       }
       if (bad) throw new Error(T(bad) + T('，已取消发送'));
@@ -1156,13 +1629,13 @@ function createService({ storage, extraDefaults, extraPageKeys, onSettingsChange
     cacheSet(readKey(s, api, out.trim(), gloss), { t: src, l: null });
     // 对方消息里有“对模型下指令”的内容、或译文长度明显不对 → 让页面强制预览一下再发
     const risk = injectionRisk(ctx.filter((m) => m && m.role !== 'me').map((m) => m.text)) || (lengthSuspicious(src, out) ? 'length' : null);
-    return { text: out, target, tone: toneKey, forcePreview: risk, budget: budgetState };
+    return { text: out, target, tone: toneKey, forcePreview: risk, budget: budgetState, notice };
   }
 
   // 用户手动修正了译文：写进缓存，以后这条消息直接显示修正后的
   async function setTranslation({ text, translation, account }) {
     const s = withAccount(await load(), account);
-    const api = apiConfig(s);
+    const api = keyApi(s, await budgetedApiConfig(s)); // 和 translate() 算缓存键的办法保持一致
     const src = String(text || '').trim();
     const fixed = String(translation || '').trim();
     if (!src || !fixed) return false;
@@ -1320,8 +1793,18 @@ function createService({ storage, extraDefaults, extraPageKeys, onSettingsChange
       const cur = await load();
       const s = { ...cur, ...(p || {}) };
       if (p && p.apiKeys) s.apiKeys = { ...cur.apiKeys, ...p.apiKeys };
-      const r = await rawCall(apiConfig(s), { system: sendSystemPrompt('English'), prompt: '你好，很高兴认识你', timeoutMs: 20000, retries: 0, maxTokens: 64 });
-      return r.text;
+      // 只测选中的这个引擎本身（不走备用引擎），而且每次都从头试，不用之前记住的“换成了哪个模型”
+      const api = apiConfig(s);
+      const r = await callEngine(api, { system: sendSystemPrompt('English'), prompt: '你好，很高兴认识你', timeoutMs: 20000, retries: 0, maxTokens: 64 }, { quirks: mem.quirks, swap: new Map(), log: mem.log });
+      // 这个型号如果关不掉“思考”（接口不接受 reasoning_effort: none），翻译照样能用，但每条都会慢一些、贵一些——在这里说一声
+      const q = mem.quirks.get(api.apiBase + '|' + r.model);
+      const thinks = !!q && q.family === 'reasoning' && q.effort !== 'none';
+      return (
+        r.text +
+        T('（模型：{0}）', r.model) +
+        (r.swapped ? '\n' + T('注意：{0} 用不了（{2}），实际用的是 {1}', r.swapped.from, r.swapped.to, r.swapped.msg) : '') +
+        (thinks ? '\n' + T('注意：这个型号不能关掉“思考”，翻译会慢一些、贵一些') : '')
+      );
     },
     // 试听：用页面上填的设置合成一句话
     'st:test-tts': async (p) => {
@@ -1388,8 +1871,8 @@ function createService({ storage, extraDefaults, extraPageKeys, onSettingsChange
       const s = { ...cur, ...(p || {}) };
       if (p && p.apiKeys) s.apiKeys = { ...cur.apiKeys, ...p.apiKeys };
       const cfg = sttConfig(s);
-      await rawTranscribe(cfg, { bytes: silentWav(), ext: 'wav', language: 'zh', timeoutMs: 30000 });
-      return cfg.model;
+      const r = await transcribeEngine(cfg, { bytes: silentWav(), ext: 'wav', language: 'zh', timeoutMs: 30000 }, { swap: new Map(), log: mem.log });
+      return r.model;
     },
   };
 
@@ -1421,4 +1904,4 @@ function createService({ storage, extraDefaults, extraPageKeys, onSettingsChange
   };
 }
 
-module.exports = { createService, setFetch, checkApiBase, ENGINE_PRESETS, STT_PRESETS, TTS_PRESETS, TTS_VOICES, VISION_ENGINES, audioExt, audioBytes, TONES, compareVersions, parseJSONLoose, hashKey, createQueue, parseGlossary, parseQuickPhrases, relevantGlossary, buildUserContent, splitLangTag, stripMarkers, injectionRisk, lengthSuspicious };
+module.exports = { createService, setFetch, checkApiBase, parseApiError, httpKind, quirksFor, chatBody, adaptQuirks, MODEL_CHAIN, STT_MODEL_CHAIN, ENGINE_PRESETS, STT_PRESETS, TTS_PRESETS, TTS_VOICES, VISION_ENGINES, audioExt, audioBytes, TONES, compareVersions, parseJSONLoose, hashKey, createQueue, parseGlossary, parseQuickPhrases, relevantGlossary, buildUserContent, splitLangTag, stripMarkers, injectionRisk, lengthSuspicious };

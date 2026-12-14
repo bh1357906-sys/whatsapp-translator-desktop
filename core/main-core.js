@@ -300,6 +300,8 @@ function createTranslatorApp(cfg) {
   const service = createService({
     appVersion: app.getVersion(),
     storage: fileStorage,
+    // 翻译引擎出错改用备用引擎、模型被换掉这类事记进 translator.log（不含聊天内容）
+    log: (entry) => writeDiag(entry),
     extraDefaults: cfg.extraDefaults,
     extraPageKeys: cfg.extraPageKeys,
     onSettingsChanged: (view) => {

@@ -555,7 +555,21 @@ function createTranslatorUI(adapter, gate) {
     });
   }
 
+  // 翻译服务那边要告诉用户的事（主引擎出错改用了备用引擎、模型被换掉……）：同一件事隔一段时间才再提示一次
+  const noticeAt = new Map();
+  function serviceNotice(n) {
+    // 这只是一条提醒：它自己出任何岔子都不能影响译文的显示和发送，所以整个包起来
+    try {
+      if (!n || !n.id || !n.text) return;
+      const every = Number(n.every) > 0 ? Number(n.every) : 1800000;
+      if (Date.now() - (noticeAt.get(n.id) || 0) < every) return;
+      noticeAt.set(n.id, Date.now());
+      toast(String(n.text), 'warn', { ms: 12000, actions: n.settings ? [{ label: T('去设置'), fn: () => ipcRenderer.invoke('tr:open-settings') }] : undefined });
+    } catch (_) {}
+  }
+
   function budgetNotice(res) {
+    if (res) serviceNotice(res.notice);
     if (!res || !res.budget) return;
     if (Date.now() - lastBudgetToast < 3600000) return;
     lastBudgetToast = Date.now();
@@ -1839,6 +1853,12 @@ function createTranslatorUI(adapter, gate) {
     });
     return true;
   }
+  // 语音转文字没成功：把原因记进日志（不记语音内容），员工反馈“语音用不了”时一看就知道卡在哪一步
+  function logVoiceFail(why, error) {
+    try {
+      ipcRenderer.invoke('tr:log', { kind: 'voice-fail', why, error: String(error || '').slice(0, 200) }).catch(() => {});
+    } catch (_) {}
+  }
   function voiceErrText(err) {
     const m = errText(err);
     if (m.includes('NO_STT_KEY')) return T('没有填语音识别的 Key（设置 → 语音）');
@@ -1930,6 +1950,7 @@ function createTranslatorUI(adapter, gate) {
       const st = voiceState.get(id);
       if (st && st.status === 'wait') {
         voiceState.set(id, { status: 'error', err: T('没读到语音（可以先点一下播放键，等它能播放了再试）') });
+        logVoiceFail('no-audio', '20s');
         if (voiceWant && voiceWant.id === id) voiceWant = null;
         scheduleScan();
       }
@@ -1945,6 +1966,7 @@ function createTranslatorUI(adapter, gate) {
     if (prev && prev.status === 'done') return;
     if (payload.error) {
       voiceState.set(id, { status: 'error', err: payload.error });
+      logVoiceFail('read-audio', payload.error);
       scheduleScan();
       return;
     }
@@ -1953,6 +1975,7 @@ function createTranslatorUI(adapter, gate) {
     ipcRenderer
       .invoke('tr:transcribe', { audio: payload.b64, mime: payload.mime, purpose: 'read', context: settings.useContext ? lastInfos.slice(-6) : undefined })
       .then((res) => {
+        budgetNotice(res);
         voiceState.set(id, { status: 'done', transcript: (res && res.transcript) || '', text: (res && res.text) || '' });
         if (res && res.lang && res.transcript)
           onDetected({ id: 'voice:' + id, incoming: w.vinfo.incoming, recent: true, text: res.transcript, chatKey: chat.key }, res.lang);
@@ -1960,6 +1983,7 @@ function createTranslatorUI(adapter, gate) {
       })
       .catch((err) => {
         voiceState.set(id, { status: 'error', err: voiceErrText(err) });
+        logVoiceFail('transcribe', voiceErrText(err));
         scheduleScan();
       });
   }
@@ -2063,6 +2087,7 @@ function createTranslatorUI(adapter, gate) {
     try {
       const res = await ipcRenderer.invoke('tr:transcribe', { audio: await blobToB64(blob), mime: blob.type, purpose: 'dictate' });
       t.remove();
+      budgetNotice(res);
       const said = String((res && res.transcript) || '').trim();
       if (!said) return toast(T('没听清，请再说一次'), 'warn');
       const box = r.box && r.box.isConnected ? r.box : adapter.getComposer();
