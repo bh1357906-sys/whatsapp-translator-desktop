@@ -14,6 +14,8 @@ const LANGUAGES = [
   { name: 'Tamil', code: 'TA', label: '泰米尔语 Tamil' },
   { name: 'Armenian', code: 'HY', label: '亚美尼亚语 Armenian' },
   { name: 'Arabic', code: 'AR', label: '阿拉伯语 Arabic' },
+  // 地区口语：属于 base 那种语言，只是发出去的话按当地人平时聊天的说法来写（见 service.js 的 VARIANT_PROMPTS）
+  { name: 'Gulf Arabic', code: '海湾', label: '阿拉伯语·海湾口语 Gulf Arabic', base: 'Arabic' },
   { name: 'Turkish', code: 'TR', label: '土耳其语 Turkish' },
   { name: 'Russian', code: 'RU', label: '俄语 Russian' },
   { name: 'Spanish', code: 'ES', label: '西班牙语 Spanish' },
@@ -34,6 +36,16 @@ function isChineseLang(name) {
   return name === 'Simplified Chinese' || name === 'Traditional Chinese';
 }
 
+// 地区口语（比如“海湾口语”）算在它所属的语言里：Gulf Arabic → Arabic；别的语言就是它自己
+function baseLang(name) {
+  const l = LANGUAGES.find((x) => x.name === name);
+  return (l && l.base) || name || '';
+}
+// 是不是同一种语言（标准说法和它的地区口语算同一种）
+function sameFamily(a, b) {
+  return !!a && !!b && baseLang(a) === baseLang(b);
+}
+
 function langLabel(name) {
   const l = LANGUAGES.find((x) => x.name === name);
   return (l && (l.label || l.name)) || name || '';
@@ -48,6 +60,9 @@ function langCode(name) {
 function promptLangName(name) {
   if (name === 'Hinglish') {
     return 'Hinglish (Hindi written in Latin/Roman script mixed with English words, the casual way Indians type in chat apps — NOT Devanagari script)';
+  }
+  if (name === 'Gulf Arabic') {
+    return 'Gulf Arabic (Khaleeji — the everyday spoken Arabic of Saudi Arabia, the UAE, Kuwait, Qatar, Bahrain and Oman, written in Arabic script the way people there text on WhatsApp; NOT Modern Standard Arabic)';
   }
   if (name === 'Simplified Chinese') return 'Simplified Chinese (简体中文)';
   if (name === 'Traditional Chinese') return 'Traditional Chinese (繁體中文)';
@@ -220,7 +235,7 @@ function readOutputLooksWrong(input, output, myLang) {
   if (!out) return false;
   if (looseEqual(out, input)) {
     // 原样返回：拉丁字母的人名、品牌、型号不算错；但亚美尼亚文、俄文、阿拉伯文等原样返回 = 没翻
-    if (!isChineseLang(myLang) && myLang !== 'Japanese' && myLang !== 'Korean' && ['Russian', 'Arabic', 'Urdu', 'Hindi', 'Bengali', 'Tamil', 'Armenian', 'Thai'].includes(myLang)) return false;
+    if (!isChineseLang(myLang) && myLang !== 'Japanese' && myLang !== 'Korean' && ['Russian', 'Arabic', 'Urdu', 'Hindi', 'Bengali', 'Tamil', 'Armenian', 'Thai'].includes(baseLang(myLang))) return false;
     const st = scriptStats(input);
     const foreign = st.other - count(/\p{Script=Latin}/gu, input);
     return foreign >= 3;
@@ -232,7 +247,7 @@ function readOutputLooksWrong(input, output, myLang) {
   if (myLang === 'Korean') return o.hangul === 0 && o.letters >= 4;
   // 其他（拉丁字母等）语言：原文是非拉丁文字（如亚美尼亚、俄文、阿拉伯文），译文还是那种文字 → 没翻
   const nonLatin = (t) => count(/[\p{L}]/gu, t) - count(/[\p{Script=Latin}]/gu, t);
-  const latinTarget = !['Russian', 'Arabic', 'Urdu', 'Hindi', 'Bengali', 'Tamil', 'Armenian', 'Thai'].includes(myLang);
+  const latinTarget = !['Russian', 'Arabic', 'Urdu', 'Hindi', 'Bengali', 'Tamil', 'Armenian', 'Thai'].includes(baseLang(myLang));
   return latinTarget && nonLatin(out) > o.letters * 0.6 && looseEqual(out.slice(0, 2), String(input).trim().slice(0, 2));
 }
 
@@ -247,6 +262,8 @@ module.exports = {
   LANGUAGES,
   LANG_NAMES,
   isChineseLang,
+  baseLang,
+  sameFamily,
   langLabel,
   langCode,
   promptLangName,

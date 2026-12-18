@@ -19,6 +19,8 @@ function bundle(mods, entry, banner) {
     .join(',\n');
   return `// ${banner}\n// 由 build.js 生成，源码见桌面版项目的 core/ 等目录\n(function () {
 'use strict';
+// 这份脚本是哪个版本打包出来的（网页里的脚本用它和后台的版本号比，发现“文件换了但还没点刷新”）
+const __TRX_PAGE_BUILD__ = ${JSON.stringify(version)};
 const defs = {
 ${defs}
 };
@@ -130,7 +132,8 @@ fs.writeFileSync(path.join(OUT, 'options.html'), html);
 fs.copyFileSync(path.join(WA, 'settings.js'), path.join(OUT, 'settings.js'));
 fs.mkdirSync(path.join(OUT, 'core'), { recursive: true });
 fs.copyFileSync(path.join(WA, 'core/i18n.js'), path.join(OUT, 'core/i18n.js'));
-fs.copyFileSync(path.join(SRC, 'settings-api.js'), path.join(OUT, 'settings-api.js'));
+// 设置页也要能发现“文件换了但还没点刷新”：把打包时的版本号写在这个文件最前面（见 settings.js 的 buildCheck）
+fs.writeFileSync(path.join(OUT, 'settings-api.js'), '// 由 build.js 生成\nwindow.__TRX_PAGE_BUILD__ = ' + JSON.stringify(version) + ';\n' + fs.readFileSync(path.join(SRC, 'settings-api.js'), 'utf8'));
 
 fs.copyFileSync(path.join(__dirname, 'README.md'), path.join(OUT, 'README.md'));
 

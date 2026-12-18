@@ -192,7 +192,7 @@ test('护栏：关不掉；“直接发中文”只按聊天确认，改语言�
 
   const h = svc.pageHandlers;
   await h['tr:set-contact-lang']({ key: 'c1', lang: 'Simplified Chinese' });
-  assert.deepEqual(await h['tr:get-contact-prefs'](['c1']), { lang: 'Simplified Chinese', tone: null, zhOk: false });
+  assert.deepEqual(await h['tr:get-contact-prefs'](['c1']), { lang: 'Simplified Chinese', tone: null, zhOk: false, gender: null });
   await h['tr:set-contact-zh-ok']({ key: 'c1', ok: true });
   assert.equal((await h['tr:get-contact-prefs'](['c1'])).zhOk, true);
   assert.equal((await h['tr:get-contact-prefs'](['c2'])).zhOk, false); // 别的聊天不受影响

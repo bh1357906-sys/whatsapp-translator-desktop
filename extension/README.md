@@ -18,11 +18,12 @@
 - 鼠标移到译文上有「换一种 / 修正 / 复制」；输入框打 `/` 弹出常用语；图片下面有「🖼 翻译图片」（需要 OpenAI / Gemini）。
 - 如果你把 WhatsApp / Telegram 的发送键改成了 Ctrl+Enter，设置里「聊天软件里的发送键」要选成一致。
 - 右下角语言按钮：给当前聊天选语言，会自动记住。按钮可以按住拖动。
+- 同一个按钮里还能给这个聊天选「说话风格」和「对方是：男 / 女」；「我是：男 / 女」和默认风格在设置页的“说话方式”里填。语言列表里的「阿拉伯语·海湾口语」是按海湾地区平时聊天的说法来写。
 - Telegram 请使用 K 版：https://web.telegram.org/k/
 
 ## 更新
 
-插件不是从 Chrome 商店装的，不会自动更新。新版本在 GitHub Release 页面下载 `translator-chrome-extension-x.y.z.zip`（https://github.com/bh1357906-sys/whatsapp-translator-desktop/releases ），解压后用新文件夹覆盖旧文件夹里的文件，然后在 `chrome://extensions` 里点插件上的刷新按钮，再刷新 WhatsApp 网页即可。设置和联系人语言都会保留。
+插件不是从 Chrome 商店装的，不会自动更新。新版本在 GitHub Release 页面下载 `translator-chrome-extension-x.y.z.zip`（https://github.com/bh1357906-sys/whatsapp-translator-desktop/releases ），解压后用新文件夹覆盖旧文件夹里的文件，然后在 `chrome://extensions` 里点插件上的刷新按钮，再刷新 WhatsApp 网页即可。设置和联系人语言都会保留。没点刷新之前，聊天网页还是旧版的样子；设置页会提醒“文件已经更新、后台还是旧的”。
 
 ## 说明
 

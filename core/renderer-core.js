@@ -443,7 +443,9 @@ function createTranslatorUI(adapter, gate) {
   let chatLangFromContact = false;
   let chatZhOk = false; // 用户确认过“这个聊天直接发中文”
   let chatTone = 'casual';
-  let tones = { casual: '日常口语', formal: '正式商务', warm: '亲切热情', brief: '简短直接' };
+  let chatToneFromContact = false; // 这个聊天单独选过风格（没选过就跟着设置里的“默认风格”）
+  let chatGender = ''; // 这个聊天的对方是男是女：male / female / ''（不确定）。只用来把译文的语法和称呼写对
+  let tones = { casual: '日常口语', warm: '亲切自然', mature: '成熟稳重', formal: '商务正式', brief: '简短直接' };
   let lastInfos = []; // 当前聊天屏幕上的消息（按顺序），用作发送时的上下文
   const detectHistory = new Map(); // 聊天 → 最近识别到的对方语言
   const detectDismissed = new Set(); // 用户说“不用切换”的 聊天|语言
@@ -772,15 +774,28 @@ function createTranslatorUI(adapter, gate) {
     html += chk('previewBeforeSend', T('发送前先预览译文（可修改，并显示意思）'));
     html += chk('autoDetectLang', T('自动识别对方语言'));
     html += chk('useContext', T('结合前几条消息翻译（更准确）'));
+    const pick = (attr, val, on, label) =>
+      '<button class="trx-btn' + (on ? ' trx-primary' : '') + '" ' + attr + '="' + val + '"' + (on ? ' style="background:#00a884;border-color:#00a884"' : '') + '>' + escapeHtml(label) + '</button>';
     html +=
-      '<div class="trx-row" style="cursor:default;display:block"><div style="font-size:12px;color:#667781;margin-bottom:6px">' + T('发送语气（此聊天）') + '</div><div style="display:flex;gap:6px;flex-wrap:wrap">' +
+      '<div class="trx-row" style="cursor:default;display:block"><div style="font-size:12px;color:#667781;margin-bottom:6px">' + T('说话风格（此聊天）') + '</div><div style="display:flex;gap:6px;flex-wrap:wrap">' +
       Object.entries(tones)
-        .map(
-          ([k, v]) =>
-            '<button class="trx-btn' + (k === chatTone ? ' trx-primary' : '') + '" data-tone="' + k + '"' + (k === chatTone ? ' style="background:#00a884;border-color:#00a884"' : '') + '>' + escapeHtml(T(v)) + '</button>'
-        )
+        .map(([k, v]) => pick('data-tone', k, k === chatTone, T(v)))
         .join('') +
       '</div></div>';
+    // 对方是男是女：很多语言里对男、对女说话用的词不一样（阿拉伯语尤其明显）。只影响语法和称呼
+    const mine = settings.myGender === 'male' ? T('男') : settings.myGender === 'female' ? T('女') : T('没填');
+    html +=
+      '<div class="trx-row" style="cursor:default;display:block"><div style="font-size:12px;color:#667781;margin-bottom:6px">' + T('对方是（此聊天）') + '</div><div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">' +
+      pick('data-gender', 'male', chatGender === 'male', T('男')) +
+      pick('data-gender', 'female', chatGender === 'female', T('女')) +
+      pick('data-gender', '', !chatGender, T('不确定')) +
+      '<span id="trx-my-gender" style="font-size:12px;color:#667781;margin-left:auto">' + escapeHtml(T('我是：{0}（在 ⚙ 设置里改）', mine)) + '</span>' +
+      '</div></div>';
+    if (lang.baseLang(cur) !== cur)
+      html +=
+        '<div class="trx-row" id="trx-variant-note" style="cursor:default;color:#667781;font-size:12px;display:block">' +
+        escapeHtml(T('{0}：发出去的话按当地人平时聊天的说法来写，会用当地的客套话（比如“如果真主愿意”），意思不变。建议把上面的“发送前先预览译文”打开，能核对译回来的意思', langLabel(cur))) +
+        '</div>';
     html +=
       '<div class="trx-row" style="cursor:default;color:#667781;font-size:12px">' +
       (chatLangFromContact ? T('此聊天已单独设置语言') : T('此聊天使用默认语言：') + escapeHtml(langLabel(settings.defaultTheirLang))) +
@@ -798,7 +813,7 @@ function createTranslatorUI(adapter, gate) {
     lang.LANGUAGES.forEach((l) => {
       html +=
         '<div class="trx-item' + (l.name === cur ? ' trx-cur' : '') + '" data-lang="' + escapeHtml(l.name) + '"><span>' +
-        escapeHtml(langLabel(l.name)) + '</span><span style="color:#999">' + escapeHtml(l.code) + '</span></div>';
+        escapeHtml(langLabel(l.name)) + '</span><span style="color:#999">' + escapeHtml(T(l.code)) + '</span></div>';
     });
     langPanel.innerHTML = html;
     langPanel.querySelectorAll('input[data-k]').forEach((cb) => {
@@ -810,6 +825,12 @@ function createTranslatorUI(adapter, gate) {
     langPanel.querySelectorAll('button[data-tone]').forEach((b) => {
       b.addEventListener('click', async () => {
         await setChatTone(b.dataset.tone);
+        renderLangPanel();
+      });
+    });
+    langPanel.querySelectorAll('button[data-gender]').forEach((b) => {
+      b.addEventListener('click', async () => {
+        await setChatGender(b.dataset.gender);
         renderLangPanel();
       });
     });
@@ -838,9 +859,10 @@ function createTranslatorUI(adapter, gate) {
 
   function updateLangFab() {
     if (!langFab) return;
-    langFab.textContent = lang.langCode(chatLang);
+    langFab.textContent = T(lang.langCode(chatLang));
     langFab.style.background = lang.isChineseLang(chatLang) ? '#b3261e' : '#6d3b8f'; // 对方语言是中文时变红，一眼能看出来
-    langFab.title = T('对方语言：') + langLabel(chatLang) + T(' · 语气：') + T(tones[chatTone] || '') + (chat.name ? '（' + chat.name + '）' : '') + T(' — 点击切换');
+    langFab.title =
+      T('对方语言：') + langLabel(chatLang) + T(' · 风格：') + T(tones[chatTone] || '') + (chatGender ? T(' · 对方：') + genderText(chatGender) : '') + (chat.name ? '（' + chat.name + '）' : '') + T(' — 点击切换');
   }
   function updateTrFab() {
     if (!trFab || !settings) return;
@@ -850,11 +872,43 @@ function createTranslatorUI(adapter, gate) {
       : T('回车自动翻译：关（在语言面板里打开）。点此翻译草稿（Alt+T）');
   }
 
+  // 后台没认这次保存（多半是插件文件换成了新版、但还没在扩展程序页面点刷新，后台还是旧的）
+  function notSaved() {
+    toast(T('没保存成功。如果刚更新过插件：到 chrome://extensions 点一下插件上的刷新，再刷新这个网页'), 'warn', { ms: 12000 });
+  }
+  const genderText = (g) => (g === 'male' ? T('男') : g === 'female' ? T('女') : T('不确定'));
+
   async function setChatTone(t) {
     if (!tones[t]) return;
+    const prev = chatTone;
     chatTone = t;
-    if (chat.key) await ipcRenderer.invoke('tr:set-contact-tone', { key: chat.key, tone: t });
-    else toast(T('没识别到当前聊天，语气只对这次有效'), 'warn');
+    if (chat.key) {
+      let ok = false;
+      try {
+        ok = await ipcRenderer.invoke('tr:set-contact-tone', { key: chat.key, tone: t });
+      } catch (_) {}
+      if (ok === false) {
+        chatTone = prev;
+        notSaved();
+      } else chatToneFromContact = true;
+    } else toast(T('没识别到当前聊天，风格只对这次有效'), 'warn');
+    updateLangFab();
+  }
+
+  async function setChatGender(g) {
+    const v = g === 'male' || g === 'female' ? g : '';
+    const prev = chatGender;
+    chatGender = v;
+    if (chat.key) {
+      let ok = false;
+      try {
+        ok = await ipcRenderer.invoke('tr:set-contact-gender', { key: chat.key, gender: v });
+      } catch (_) {}
+      if (ok === false) {
+        chatGender = prev;
+        notSaved();
+      }
+    } else toast(T('没识别到当前聊天，这一项只对这次有效'), 'warn');
     updateLangFab();
   }
 
@@ -864,10 +918,20 @@ function createTranslatorUI(adapter, gate) {
       toast(T('没识别到当前聊天，不能把对方语言设成中文（否则中文会原样发到别的聊天里）'), 'warn', { ms: 8000 });
       return;
     }
+    const prevLang = chatLang;
+    const prevZhOk = chatZhOk;
     chatLang = l;
     if (!lang.isChineseLang(l)) chatZhOk = false;
     if (chat.key) {
-      await ipcRenderer.invoke('tr:set-contact-lang', { key: chat.key, lang: l });
+      // 后台不认这个语言（旧版后台不认识新加的语言）→ 不能假装已经切过去了，不然显示的是新语言、实际翻成的是别的语言
+      const ok = await ipcRenderer.invoke('tr:set-contact-lang', { key: chat.key, lang: l });
+      if (ok === false) {
+        chatLang = prevLang;
+        chatZhOk = prevZhOk;
+        notSaved();
+        updateLangFab();
+        return;
+      }
       chatLangFromContact = true;
     } else {
       settings = await ipcRenderer.invoke('tr:patch-settings', { defaultTheirLang: l });
@@ -898,6 +962,8 @@ function createTranslatorUI(adapter, gate) {
     leakQuietUntil = Date.now() + 5000; // 刚打开的聊天：先把已有的消息记下来，不当成“刚发出去的”
     if (zhAskToast) zhAskToast.remove();
     chatTone = tones[settings.defaultTone] ? settings.defaultTone : 'casual';
+    chatToneFromContact = false;
+    chatGender = '';
     lastInfos = [];
     updateLangFab();
     const keys = [c.key, ...(c.aliases || [])];
@@ -911,7 +977,11 @@ function createTranslatorUI(adapter, gate) {
           chatLangFromContact = true;
         }
         chatZhOk = !!(prefs && prefs.zhOk);
-        if (prefs && prefs.tone && tones[prefs.tone]) chatTone = prefs.tone;
+        if (prefs && prefs.tone && tones[prefs.tone]) {
+          chatTone = prefs.tone;
+          chatToneFromContact = true;
+        }
+        chatGender = prefs && (prefs.gender === 'male' || prefs.gender === 'female') ? prefs.gender : '';
         updateLangFab();
         if (isOpen(langPanel)) renderLangPanel();
       })
@@ -1067,7 +1137,7 @@ function createTranslatorUI(adapter, gate) {
     detectHistory.set(ck, hist);
     const last = hist.slice(-2);
     const confident = (last.length === 2 && last[0].lang === last[1].lang) || hist[hist.length - 1].long;
-    if (!confident || detected === chatLang) return;
+    if (!confident || detected === chatLang || lang.sameFamily(detected, chatLang)) return; // 聊天选的是“海湾口语”、识别出来是“阿拉伯语”：是同一种语言，不提示、不切换
     const dkey = ck + '|' + detected;
     if (detectDismissed.has(dkey)) return;
     detectDismissed.add(dkey); // 同一个聊天同一种语言只提示一次
@@ -1103,7 +1173,7 @@ function createTranslatorUI(adapter, gate) {
     // 需要调接口时先显示占位
     if (lang.needsReadTranslation(info.text, settings.myLang)) putLine(el, info, key, makeLine(info, T('翻译中…'), 'wa-tr-pending'));
     ipcRenderer
-      .invoke('tr:translate', { text: info.text, mode: 'read', context: settings.useContext ? context : undefined })
+      .invoke('tr:translate', { text: info.text, mode: 'read', context: settings.useContext ? context : undefined, chatLang })
       .then((res) => {
         const v = res && res.text ? res.text : null;
         resultCache.set(key, v);
@@ -1390,6 +1460,7 @@ function createTranslatorUI(adapter, gate) {
         mode: 'send',
         targetLang: target,
         tone: chatTone,
+        theirGender: chatGender,
         context: settings.useContext ? lastInfos.slice(-6) : undefined,
       });
       if (!box.isConnected) throw new Error(T('输入框已关闭，已取消'));
@@ -1443,7 +1514,7 @@ function createTranslatorUI(adapter, gate) {
       wrap.id = 'trx-preview';
       const why = forced === 'context-instruction' ? T('对方最近的消息里有疑似“给 AI 下指令”的内容，请核对译文再发') : forced === 'length' ? T('译文长度和原文差得较多，请核对后再发') : '';
       wrap.innerHTML =
-        '<div class="trx-pv-h">' + T('确认译文') + ' · ' + escapeHtml(langLabel(target)) + ' · ' + escapeHtml(T(tones[chatTone] || '')) + '</div>' +
+        '<div class="trx-pv-h">' + T('确认译文') + ' · ' + escapeHtml(langLabel(target)) + ' · ' + escapeHtml(T(tones[chatTone] || '')) + (chatGender ? ' · ' + escapeHtml(T('对方：') + genderText(chatGender)) : '') + '</div>' +
         (why ? '<div class="trx-pv-orig" style="color:#8a5a00">⚠ ' + escapeHtml(why) + '</div>' : '') +
         '<div class="trx-pv-orig"></div>' +
         '<textarea class="trx-pv-text" rows="3"></textarea>' +
@@ -1459,7 +1530,7 @@ function createTranslatorUI(adapter, gate) {
       const back = wrap.querySelector('.trx-pv-back');
       let edited = false;
       ipcRenderer
-        .invoke('tr:translate', { text: translated, mode: 'back' })
+        .invoke('tr:translate', { text: translated, mode: 'back', chatLang: target })
         .then((r) => {
           if (!edited) back.textContent = T('意思：') + ((r && r.text) || translated);
         })
@@ -1978,7 +2049,7 @@ function createTranslatorUI(adapter, gate) {
     voiceState.set(id, { status: 'busy' });
     scheduleScan();
     ipcRenderer
-      .invoke('tr:transcribe', { audio: payload.b64, mime: payload.mime, purpose: 'read', context: settings.useContext ? lastInfos.slice(-6) : undefined })
+      .invoke('tr:transcribe', { audio: payload.b64, mime: payload.mime, purpose: 'read', context: settings.useContext ? lastInfos.slice(-6) : undefined, chatLang })
       .then((res) => {
         budgetNotice(res);
         voiceState.set(id, { status: 'done', transcript: (res && res.transcript) || '', text: (res && res.text) || '' });
@@ -2315,14 +2386,14 @@ function createTranslatorUI(adapter, gate) {
       ensureChat();
       await chatLangReady;
       target = chatLang;
-      const res = await ipcRenderer.invoke('tr:translate', { text: original, mode: 'send', targetLang: target, tone: chatTone, context: settings.useContext ? lastInfos.slice(-6) : undefined });
+      const res = await ipcRenderer.invoke('tr:translate', { text: original, mode: 'send', targetLang: target, tone: chatTone, theirGender: chatGender, context: settings.useContext ? lastInfos.slice(-6) : undefined });
       budgetNotice(res);
       const translated = res.passed ? original : res.text;
       if (busyToast) busyToast.remove();
       busyToast = null;
       busy = false;
       plan = await showVoicePreview(original, translated, target, async (l) => {
-        const r = await ipcRenderer.invoke('tr:translate', { text: original, mode: 'send', targetLang: l, tone: chatTone, context: settings.useContext ? lastInfos.slice(-6) : undefined });
+        const r = await ipcRenderer.invoke('tr:translate', { text: original, mode: 'send', targetLang: l, tone: chatTone, theirGender: chatGender, context: settings.useContext ? lastInfos.slice(-6) : undefined });
         return r.passed ? original : r.text;
       });
     } catch (err) {
@@ -2640,6 +2711,7 @@ function createTranslatorUI(adapter, gate) {
     const keyAdded = settings && !settings.hasKey && s.hasKey;
     settings = s;
     if (!chatLangFromContact) chatLang = s.defaultTheirLang;
+    if (!chatToneFromContact) chatTone = tones[s.defaultTone] ? s.defaultTone : 'casual';
     updateLangFab();
     updateTrFab();
     if (isOpen(langPanel)) renderLangPanel();
@@ -2679,6 +2751,21 @@ function createTranslatorUI(adapter, gate) {
     }, 4000);
   }
 
+  // Chrome 插件：文件夹里的文件换成了新版、但没在扩展程序页面点刷新时，网页里的脚本可能是新的，后台还是旧的。
+  // 新功能在这种半新半旧的状态下不生效（旧后台不认识），提醒一下。
+  // __TRX_PAGE_BUILD__ 是打包插件时写进脚本的版本号（桌面版没有，不检查）；后台把它自己的那个放在 settings.codeBuild 里——
+  // 不能比插件清单上的版本号：浏览器重开后清单是新的，后台脚本却可能还是缓存里旧的那份
+  function versionCheck() {
+    try {
+      const mine = typeof __TRX_PAGE_BUILD__ === 'string' ? __TRX_PAGE_BUILD__ : '';
+      if (!mine || settings.codeBuild === mine) return;
+      toast(T('翻译插件的文件已经更新到 {0}，但后台还是旧的：请到 chrome://extensions 点一下插件上的刷新（圆圈箭头）。没刷新之前新功能不生效', mine), 'warn', {
+        ms: 60000,
+        actions: [{ label: T('知道了'), fn: () => {} }],
+      });
+    } catch (_) {}
+  }
+
   // ---------------- 启动 ----------------
   async function start() {
     const st = document.createElement('style');
@@ -2706,6 +2793,8 @@ function createTranslatorUI(adapter, gate) {
       const t = await ipcRenderer.invoke('tr:get-tones');
       if (t && Object.keys(t).length) tones = t;
     } catch (_) {}
+    if (!chatToneFromContact) chatTone = tones[settings.defaultTone] ? settings.defaultTone : 'casual';
+    versionCheck();
 
     // 按钮从下往上：译 / 语言 / 设置 / （扩展按钮）
     addFab({ id: 'trx-settings-fab', text: '⚙', title: T('设置（API Key、语言）'), color: '#37474f', atStart: true, onClick: () => ipcRenderer.invoke('tr:open-settings') });

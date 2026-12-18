@@ -48,6 +48,8 @@ const service = createService({
       return '';
     }
   })(),
+  // 这份后台脚本是哪个版本打包出来的（build.js 写在打包文件最前面）
+  codeBuild: typeof __TRX_PAGE_BUILD__ === 'string' ? __TRX_PAGE_BUILD__ : '',
   storage,
   extraDefaults: WINGMAN_DEFAULTS,
   extraPageKeys: WINGMAN_PAGE_KEYS,

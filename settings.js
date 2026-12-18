@@ -127,6 +127,8 @@ function collect() {
     imageTranslate: $('imageTranslate').checked,
     sendKey: $('sendKey').value,
     trFontSize: $('trFontSize').value,
+    myGender: $('myGender').value,
+    defaultTone: $('defaultTone').value,
     quickPhrases: $('quickPhrases').value,
     monthlyTokenBudget: parseInt($('monthlyTokenBudget').value, 10) || 0,
     budgetFallback: $('budgetFallback').checked,
@@ -150,11 +152,15 @@ function syncApFields() {
 function applyUiLang(l, s) {
   I18N.setLang(l);
   I18N.localizeDom(document.body);
-  const cur = s || { engine: $('engine').value, myLang: $('myLang').value, defaultTheirLang: $('defaultTheirLang').value, sttEngine: $('sttEngine').value, ttsEngine: $('ttsEngine').value, ttsVoice: $('ttsVoice').value };
+  const cur = s || { engine: $('engine').value, myLang: $('myLang').value, defaultTheirLang: $('defaultTheirLang').value, sttEngine: $('sttEngine').value, ttsEngine: $('ttsEngine').value, ttsVoice: $('ttsVoice').value, defaultTone: $('defaultTone').value };
   fillSelect($('engine'), Object.entries(data.engines).map(([k, v]) => [k, T(v.label)]), cur.engine);
   const langs = data.languages.map((l2) => [l2.name, l === 'en' ? l2.name : l2.label || l2.name]);
-  fillSelect($('myLang'), langs, cur.myLang);
+  // “我阅读的语言”里不列地区口语（那是发给对方用的说法）
+  const ownLangs = data.languages.filter((l2) => !l2.base).map((l2) => [l2.name, l === 'en' ? l2.name : l2.label || l2.name]);
+  fillSelect($('myLang'), ownLangs, cur.myLang);
   fillSelect($('defaultTheirLang'), langs, cur.defaultTheirLang);
+  const toneList = Object.entries(data.tones || {}).map(([k, v]) => [k, T(v)]);
+  fillSelect($('defaultTone'), toneList, data.tones && data.tones[cur.defaultTone] ? cur.defaultTone : 'casual');
   if (data.sttEngines) fillSelect($('sttEngine'), Object.entries(data.sttEngines).map(([k, v]) => [k, T(v.label)]), cur.sttEngine || 'groq');
   if (data.ttsEngines) fillSelect($('ttsEngine'), Object.entries(data.ttsEngines).map(([k, v]) => [k, T(v.label)]), cur.ttsEngine || 'openai');
   if (data.ttsEngines) showTts();
@@ -219,6 +225,7 @@ function showUsage() {
   $('imageTranslate').checked = s.imageTranslate !== false;
   $('sendKey').value = s.sendKey === 'ctrlEnter' ? 'ctrlEnter' : 'enter';
   $('trFontSize').value = ['s', 'm', 'l', 'xl'].includes(s.trFontSize) ? s.trFontSize : 'm';
+  $('myGender').value = s.myGender === 'male' || s.myGender === 'female' ? s.myGender : '';
   $('quickPhrases').value = s.quickPhrases || '';
   $('monthlyTokenBudget').value = s.monthlyTokenBudget || 0;
   $('budgetFallback').checked = !!s.budgetFallback;
@@ -242,6 +249,12 @@ function showUsage() {
     $('encNote2').style.display = '';
   }
   if (!data.canUpdate) $('checkUpdate').style.display = 'none';
+  // Chrome 插件：文件夹里的文件换成了新版、但没在扩展程序页面点刷新时，这个页面是新的，后台还是旧的——
+  // 新加的设置旧后台不认识，保存了也不生效。提醒一下（__TRX_PAGE_BUILD__ 是打包插件时写进来的版本号；桌面版没有）
+  // 不能比插件清单上的版本号（浏览器重开后清单是新的，后台脚本却可能还是缓存里旧的那份）：比后台代码自己报的 codeBuild，旧版后台没有这一项
+  if (typeof window.__TRX_PAGE_BUILD__ === 'string' && data.codeBuild !== window.__TRX_PAGE_BUILD__) {
+    status(T('插件的文件已经更新到 {0}，但后台还是旧的：请到 chrome://extensions 点一下插件上的刷新（圆圈箭头），再重新打开这个页面。没刷新之前，新加的设置保存了也不生效', window.__TRX_PAGE_BUILD__), 'err');
+  }
 })();
 
 $('apType').addEventListener('change', syncApFields);
