@@ -1,5 +1,5 @@
 'use strict';
-// 说话方式：我的性别、对方的性别、风格、地区口语（海湾口语）
+// 说话方式：我的性别、对方的性别、风格、地区口语（海湾口语、黎凡特口语）
 // 最要紧的几条：
 //   · 什么都没选的时候，发给模型的要求和 0.9.12 一字不差（不动现有用户）
 //   · 这些设置只影响“怎么说”，护栏照旧：译文里夹一个汉字也不发
@@ -115,7 +115,7 @@ test('新语言“阿拉伯语·海湾口语”：算在阿拉伯语里，是能
   assert.ok(!lang.sameFamily('', 'Arabic'));
   assert.ok(!lang.sameFamily(null, null));
   // 别的语言没有被动过
-  assert.equal(lang.LANGUAGES.filter((x) => x.base).length, 1);
+  assert.deepEqual(lang.LANGUAGES.filter((x) => x.base).map((x) => x.name), ['Gulf Arabic', 'Levantine Arabic']);
   assert.equal(lang.promptLangName('Arabic'), 'Arabic');
   assert.match(lang.promptLangName('Gulf Arabic'), /^Gulf Arabic \(Khaleeji .*NOT Modern Standard Arabic\)$/);
 });
@@ -379,7 +379,7 @@ test('读对方的话：海湾口语的聊天带方言提示；识别出的语�
   } finally {
     api.restore();
   }
-  for (const [name, want] of [['Gulf Arabic', 'Arabic'], ['Khaleeji', 'Arabic'], ['Saudi Arabic', 'Arabic'], ['Arabic', 'Arabic'], ['ARABIC', 'Arabic'], ['English', 'English'], ['Tagalog', 'Filipino'], ['Klingon', null], ['', null]])
+  for (const [name, want] of [['Gulf Arabic', 'Arabic'], ['Khaleeji', 'Arabic'], ['Saudi Arabic', 'Arabic'], ['Arabic', 'Arabic'], ['ARABIC', 'Arabic'], ['Levantine Arabic', 'Arabic'], ['Levantine', 'Arabic'], ['Shami', 'Arabic'], ['Arabic (Levantine)', 'Arabic'], ['Lebanese Arabic', 'Arabic'], ['Shamisen', null], ['English', 'English'], ['Tagalog', 'Filipino'], ['Klingon', null], ['', null]])
     assert.equal(S.normalizeLangName(name), want, name);
 });
 
@@ -437,7 +437,7 @@ test('每个聊天记住：对方是男是女（可以改回“不确定”）�
   // 语言和风格没被碰
   assert.deepEqual(await h['tr:get-contact-prefs'](['a@c.us']), { lang: 'Gulf Arabic', tone: 'mature', zhOk: false, gender: null });
   // 不认识的语言 / 风格不保存（页面靠这个返回值知道“没存上”）
-  assert.equal(await h['tr:set-contact-lang']({ key: 'a@c.us', lang: 'Levantine Arabic' }), false);
+  assert.equal(await h['tr:set-contact-lang']({ key: 'a@c.us', lang: 'Egyptian Arabic' }), false);
   assert.equal(await h['tr:set-contact-tone']({ key: 'a@c.us', tone: 'shouting' }), false);
   // 设置文件里被人改坏的值读出来当成不确定
   store.settings.genderByContact = { 'c@c.us': 'robot' };
@@ -508,6 +508,325 @@ test('语音：海湾口语的聊天，合成语音和语音识别都按阿拉�
     assert.equal(r.lang, 'Arabic');
     const tr = seen.find((x) => x.sys);
     assert.match(tr.sys, /usually writes Gulf Arabic dialect/);
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
+// ---------------- 黎凡特口语（0.9.14）：和海湾口语同一套做法 ----------------
+
+// 提示词里某个标记后面括号里的那串词：“Gulf words (أبغى / أبي، الحين)” → ['أبغى', 'أبي', 'الحين']
+function listAfter(text, marker) {
+  const i = text.indexOf(marker);
+  assert.ok(i >= 0, '找不到：' + marker);
+  const m = text.slice(i + marker.length).match(/^\s*\(([^)]*)\)/);
+  assert.ok(m, marker + ' 后面没有括号');
+  return m[1]
+    .replace(/^no\s+/, '')
+    .split(/[،/]/)
+    .map((x) => x.trim())
+    .filter(Boolean);
+}
+// 一段话里“可以用”的阿拉伯词（去掉“不要用”的那一句）
+function usableWords(send) {
+  const a = send.indexOf('Do NOT write Modern Standard Arabic');
+  const b = send.indexOf('Arabic script only');
+  assert.ok(a > 0 && b > a);
+  return new Set((send.slice(0, a) + send.slice(b)).match(/[\u0621-\u064A]+/g) || []);
+}
+
+test('新语言“阿拉伯语·黎凡特口语”：算在阿拉伯语里，排在海湾口语后面', () => {
+  const l = lang.LANGUAGES.find((x) => x.name === 'Levantine Arabic');
+  assert.ok(l, '语言列表里有');
+  assert.equal(l.base, 'Arabic');
+  assert.equal(l.label, '阿拉伯语·黎凡特口语 Levantine'); // 英文那半只写 Levantine：再长的话，300px 宽的语言面板里这一行会折成两行
+  assert.equal(lang.langCode('Levantine Arabic'), '黎凡');
+  const names = lang.LANGUAGES.map((x) => x.name);
+  const ia = names.indexOf('Arabic');
+  assert.deepEqual(names.slice(ia, ia + 4), ['Arabic', 'Gulf Arabic', 'Levantine Arabic', 'Turkish']);
+  assert.equal(names.length, 26);
+  assert.ok(lang.LANG_NAMES.has('Levantine Arabic'));
+  assert.equal(lang.baseLang('Levantine Arabic'), 'Arabic');
+  assert.ok(lang.sameFamily('Arabic', 'Levantine Arabic'));
+  assert.ok(lang.sameFamily('Levantine Arabic', 'Gulf Arabic')); // 都是阿拉伯语
+  assert.ok(!lang.sameFamily('Levantine Arabic', 'English'));
+  assert.match(lang.promptLangName('Levantine Arabic'), /^Levantine Arabic \(Shami .*Syria, Lebanon, Jordan and Palestine.*NOT Modern Standard Arabic\)$/);
+  // 海湾口语的没有被动过
+  assert.equal(lang.langCode('Gulf Arabic'), '海湾');
+  assert.match(lang.promptLangName('Gulf Arabic'), /^Gulf Arabic \(Khaleeji .*NOT Modern Standard Arabic\)$/);
+  // 语言按钮是个 44px 的圆：代码最多 3 个拉丁字母或 2 个汉字，再长就放不下
+  for (const x of lang.LANGUAGES) assert.ok(/^[A-Z]{2,3}$/.test(x.code) || /^\p{Script=Han}{1,2}$/u.test(x.code), x.name + ' 的代码放不进按钮：' + x.code);
+  // 代码、名字、标签都不重复
+  for (const k of ['name', 'code', 'label']) assert.equal(new Set(lang.LANGUAGES.map((x) => x[k])).size, lang.LANGUAGES.length, k);
+});
+
+test('每一种地区口语都配齐了：写法要求、读法提示、版本号、给模型的语言说明、语音的语言码', () => {
+  const variants = lang.LANGUAGES.filter((x) => x.base);
+  assert.deepEqual(Object.keys(S.VARIANT_PROMPTS), variants.map((x) => x.name));
+  for (const v of variants) {
+    const vp = S.VARIANT_PROMPTS[v.name];
+    assert.ok(vp && typeof vp.send === 'string' && typeof vp.read === 'string' && Number.isInteger(vp.v) && vp.v >= 1, v.name);
+    assert.ok(lang.LANG_NAMES.has(v.base) && !lang.LANGUAGES.find((x) => x.name === v.base).base, v.name + ' 的 base 得是一种普通语言');
+    assert.notEqual(lang.promptLangName(v.name), v.name, v.name + ' 要有给模型看的说明');
+    assert.match(lang.promptLangName(v.name), /NOT Modern Standard Arabic\)$/);
+    assert.ok(S.EL_LANG_CODE[v.base] && S.EL_LANG_CODE[v.name] === S.EL_LANG_CODE[v.base], v.name + ' 的语音合成语言码');
+    assert.ok(S.STT_LANG[v.base] && S.STT_LANG[v.name] === S.STT_LANG[v.base], v.name + ' 的语音识别语言码');
+    assert.match(v.label, /^阿拉伯语·.+口语 [A-Za-z ]+$/);
+    // 这几句是底线，哪种口语都一字不差：只动用词，不动内容；不加码也不淡化；阿拉伯字母；男女之间用敬称
+    for (const must of [
+      'Arabic script only — no diacritics, no Latin-letter Arabic; keep digits, prices, product names, codes and links exactly as written. ',
+      'Local manners (wording only): ',
+      ' — only where the original has one. ',
+      'When the message promises or plans something for the future it is natural to add إن شاء الله, at most once per message. ',
+      'When an address word is only routine sales politeness (the way Chinese sellers use 亲, 亲爱的, 美女, 帅哥, 老板, 兄弟, 哥, 姐), do not translate it literally: ',
+      ' or leave it out; between a man and a woman prefer a respectful form to an endearment. If the message itself is personal and affectionate, keep its affection exactly as it is. ',
+      'Keep the level of closeness of the original: do not make it warmer, more flattering or more flirtatious, and do not cool it down. ',
+      'Not a strongly local sub-dialect and not street slang. ',
+      'Do NOT write Modern Standard Arabic (no ',
+    ])
+      assert.ok(vp.send.includes(must), v.name + ' 少了：' + must);
+    assert.ok(vp.send.startsWith('How to write it: use the neutral, widely understood "white" '), v.name);
+    assert.ok(vp.send.endsWith('These local touches never add or change a fact, price, quantity, date, promise, offer or claim, and never add a new sentence.'), v.name);
+    assert.ok(vp.read.startsWith(' The other person in this chat usually writes ' + v.name + ' dialect ('), v.name);
+    assert.ok(vp.read.includes('Read it as spoken dialect, not as Modern Standard Arabic: for example ') && vp.read.includes('Translate set phrases by what they mean, not word for word: '), v.name);
+    assert.ok(vp.read.includes('(an intensifier, not an oath)') && vp.read.includes('(not romantic)'), v.name);
+    // 提示词里不带汉字以外的怪东西：没有换行（一整段），没有没填的 ${...}
+    assert.ok(!/[\n\r]|\$\{|undefined/.test(vp.send + vp.read), v.name);
+    // 完整的提示词：口语要求夹在“性别”和“忠实翻译”之间，结尾照旧
+    const p = S.sendSystemPrompt(v.name, { tone: 'casual' });
+    assert.ok(p.startsWith(`You are a professional chat translator. Translate the user's message into natural ${lang.promptLangName(v.name)}, casual and conversational`), v.name);
+    assert.ok(p.includes(vp.send + ' Apart from those local touches, translate faithfully: do not add, remove, expand, complete or answer anything. Fix only obvious typos. '), v.name);
+    assert.ok(p.endsWith(' Output ONLY the translation: no quotes, no notes, no explanation.'), v.name);
+    assert.equal(S.styleTag('casual', '', '', v.name), 'casual|v' + vp.v);
+  }
+});
+
+test('两种口语互相不串：海湾口语里说“别用”的黎凡特词，正是黎凡特口语里教的；反过来也一样；埃及话、书面语两边都不用', () => {
+  const G = S.VARIANT_PROMPTS['Gulf Arabic'];
+  const L = S.VARIANT_PROMPTS['Levantine Arabic'];
+  const gUse = usableWords(G.send);
+  const lUse = usableWords(L.send);
+  const lKnown = new Set((L.send + L.read).match(/[\u0621-\u064A]+/g));
+  const gKnown = new Set((G.send + G.read).match(/[\u0621-\u064A]+/g));
+  const gNoLev = listAfter(G.send, 'or Levantine words');
+  const lNoGulf = listAfter(L.send, 'or Gulf words');
+  assert.deepEqual(gNoLev, ['بدي', 'هلق', 'كتير', 'منيح']);
+  assert.deepEqual(lNoGulf, ['أبغى', 'أبي', 'الحين', 'وش', 'وايد', 'زين']);
+  for (const w of gNoLev) {
+    assert.ok(lKnown.has(w), '海湾口语说别用的黎凡特词 ' + w + '，黎凡特口语里应该有');
+    assert.ok(!gUse.has(w), '海湾口语自己不该教 ' + w);
+  }
+  for (const w of lNoGulf) {
+    assert.ok(gUse.has(w), '黎凡特口语说别用的海湾词 ' + w + '，应该是海湾口语里教的');
+    assert.ok(!lUse.has(w), '黎凡特口语自己不该教 ' + w);
+  }
+  // 埃及话：两边说的是同一串，谁也不教
+  const egy = listAfter(G.send, 'do NOT use Egyptian words');
+  assert.deepEqual(listAfter(L.send, 'do NOT use Egyptian words'), egy);
+  assert.equal(egy.length, 5);
+  for (const w of egy) assert.ok(!gUse.has(w) && !lUse.has(w), w);
+  // 书面语的词：两边都不教（黎凡特多列了几个它有现成口语说法的：أريد→بدي、الآن→هلأ、ماذا→شو、لماذا→ليش）
+  const gMsa = listAfter(G.send, 'Do NOT write Modern Standard Arabic');
+  const lMsa = listAfter(L.send, 'Do NOT write Modern Standard Arabic');
+  assert.deepEqual(gMsa, ['سوف', 'لقد', 'هل', 'إنني', 'نود أن']);
+  assert.deepEqual(lMsa, ['سوف', 'لقد', 'هل', 'إنني', 'نود أن', 'أريد', 'الآن', 'ماذا', 'لماذا']);
+  for (const w of gMsa) for (const part of w.split(' ')) if (part.length > 2) assert.ok(!gUse.has(part), w);
+  for (const w of lMsa) for (const part of w.split(' ')) if (part.length > 2) assert.ok(!lUse.has(part), w);
+  // 黎凡特口语教的那几样
+  for (const w of ['شو', 'هلأ', 'بدي', 'بدك', 'كتير', 'منيح', 'هيك', 'ليش', 'وين', 'كمان', 'لسا', 'مش', 'مو', 'بكرا', 'عم', 'رح', 'مرحبا', 'يسلمو', 'تكرم', 'تكرمي', 'إنتي']) assert.ok(lUse.has(w), w);
+  assert.match(L.send, /"white" Levantine dialect \(لهجة شامية بيضاء\) that shops and customer-service staff in Syria, Lebanon, Jordan and Palestine use on WhatsApp/);
+  assert.match(L.send, /negate verbs with ما \(ما بعرف\), without the ـش ending/);
+  assert.match(L.send, /the respectful address a Levantine seller would naturally use for that person \(for example أستاذ، مدام، أخي، أختي، يا غالي\)/);
+  // 读：黎巴嫩人爱用拉丁字母 + 数字，2 是喉塞音（ء，也是他们念 ق 的方式）；“埋了我”那句是亲昵的话
+  assert.match(L.read, /Arabizi, e\.g\. 2 = ء or ق, 3 = ع, 7 = ح, 5 = خ/);
+  assert.match(L.read, /تقبرني \/ تؤبرني = an affectionate "you're a dear" \(never literally about burying\)/);
+  assert.match(L.read, /يسلمو = thank you; تكرم = you're welcome \/ gladly/);
+  // 海湾口语这一版一个字没改（版本号也没动，以前缓存的译文照样用）
+  assert.equal(G.v, 1);
+  assert.equal(S.hashKey([G.send, G.read]), 'ugmsimhtvs:2603');
+  assert.ok(!/Levantine dialect|Shami/.test(G.send + G.read));
+  assert.ok(!/Khaleeji|Gulf dialect/.test(L.send + L.read));
+});
+
+test('翻译成黎凡特口语：带当地说法的要求；和海湾口语、标准阿拉伯语各翻各的；夹了汉字照样不发', async () => {
+  const { svc } = makeService();
+  await svc.patch({ engine: 'openai', engineV2: true, apiKeys: { openai: 'k' }, myGender: 'female' });
+  const api = fakeApi(() => 'رح نبعتها بكرا إن شاء الله');
+  try {
+    const ctx = [{ role: 'them', text: 'إيمتى بتوصل الطلبية؟' }];
+    const r = await svc.translate({ text: '明天发货', mode: 'send', targetLang: 'Levantine Arabic', tone: 'warm', theirGender: 'male', context: ctx });
+    assert.equal(r.text, 'رح نبعتها بكرا إن شاء الله');
+    assert.equal(r.target, 'Levantine Arabic');
+    assert.equal(r.tone, 'warm');
+    assert.equal(api.calls.length, 1);
+    assert.match(api.sys(0), /into natural Levantine Arabic \(Shami — the everyday spoken Arabic of Syria, Lebanon, Jordan and Palestine/);
+    assert.match(api.sys(0), /"white" Levantine dialect/);
+    assert.match(api.sys(0), /is a woman\. The recipient is a man\./);
+    assert.match(api.sys(0), /warm, approachable/);
+    assert.ok(!/Khaleeji|"white" Gulf/.test(api.sys(0)));
+    assert.match(api.user(0), /Them: إيمتى بتوصل الطلبية؟/);
+    assert.match(api.user(0), /<<<\n明天发货\n>>>/);
+    // 同一句再发：用缓存
+    assert.equal((await svc.translate({ text: '明天发货', mode: 'send', targetLang: 'Levantine Arabic', tone: 'warm', theirGender: 'male', context: ctx })).text, 'رح نبعتها بكرا إن شاء الله');
+    assert.equal(api.calls.length, 1);
+    // 发出去的那句，自己再看到时直接显示原文
+    assert.equal((await svc.translate({ text: 'رح نبعتها بكرا إن شاء الله', mode: 'read', chatLang: 'Levantine Arabic' })).text, '明天发货');
+    assert.equal(api.calls.length, 1);
+    // 同一句中文发给海湾口语 / 标准阿拉伯语的聊天：各翻各的，不拿黎凡特的缓存顶替
+    api.state.reply = () => 'بنرسلها بكرة إن شاء الله';
+    const g = await svc.translate({ text: '明天发货', mode: 'send', targetLang: 'Gulf Arabic', tone: 'warm', theirGender: 'male', context: ctx });
+    assert.equal(g.text, 'بنرسلها بكرة إن شاء الله');
+    assert.equal(api.calls.length, 2);
+    assert.match(api.sys(1), /"white" Gulf dialect/);
+    assert.ok(!/Levantine dialect|Shami/.test(api.sys(1)));
+    api.state.reply = () => 'سنرسلها غداً';
+    const std = await svc.translate({ text: '明天发货', mode: 'send', targetLang: 'Arabic', tone: 'warm', theirGender: 'male', context: ctx });
+    assert.equal(std.text, 'سنرسلها غداً');
+    assert.equal(api.calls.length, 3);
+    assert.ok(!/Shami|Khaleeji|white/.test(api.sys(2)));
+    // 回到黎凡特：还是它自己那句
+    assert.equal((await svc.translate({ text: '明天发货', mode: 'send', targetLang: 'Levantine Arabic', tone: 'warm', theirGender: 'male', context: ctx })).text, 'رح نبعتها بكرا إن شاء الله');
+    assert.equal(api.calls.length, 3);
+    // 译文里夹了汉字：带着“不许有一个汉字”的要求重试一次
+    api.state.reply = (b) => (/NO Chinese characters at all/.test(b.messages[0].content) ? 'السعر 120 دولار' : 'السعر 120 美元');
+    const fixed = await svc.translate({ text: '价格是 120 美元', mode: 'send', targetLang: 'Levantine Arabic' });
+    assert.equal(fixed.text, 'السعر 120 دولار');
+    assert.equal(api.calls.length, 5);
+    assert.match(api.sys(4), /"white" Levantine dialect/); // 重试时当地说法的要求还在
+    assert.match(api.sys(4), /NO Chinese characters at all .* in Levantine Arabic \(Shami/);
+    // 重试了还是夹着汉字：报错，不发
+    api.state.reply = () => 'هاد 没翻出来';
+    await assert.rejects(() => svc.translate({ text: '这句翻不出来', mode: 'send', targetLang: 'Levantine Arabic' }), /已取消发送/);
+    // 模型一个字没回：也不发
+    api.state.reply = () => '';
+    await assert.rejects(() => svc.translate({ text: '这句没有回音', mode: 'send', targetLang: 'Levantine Arabic' }));
+    // 模型把中文原样还回来：也不发
+    api.state.reply = (b) => b.messages[b.messages.length - 1].content;
+    await assert.rejects(() => svc.translate({ text: '原样还回来的这句', mode: 'send', targetLang: 'Levantine Arabic' }));
+  } finally {
+    api.restore();
+  }
+});
+
+test('读对方的话：黎凡特口语的聊天带它自己的方言提示（不是海湾的）；识别出来还是算“阿拉伯语”', async () => {
+  const { svc } = makeService();
+  await svc.patch({ engine: 'openai', engineV2: true, apiKeys: { openai: 'k' } });
+  const api = fakeApi(() => '[[LANG: Levantine Arabic]]\n我想下单，多少钱？');
+  try {
+    const r = await svc.translate({ text: 'بدي اطلب، قديش السعر؟', mode: 'read', chatLang: 'Levantine Arabic' });
+    assert.equal(r.text, '我想下单，多少钱？');
+    assert.equal(r.lang, 'Arabic'); // 不会自动把聊天切到“黎凡特口语”，那个只能自己选
+    assert.match(api.sys(0), /usually writes Levantine Arabic dialect \(Shami: Syrian, Lebanese, Jordanian, Palestinian\)/);
+    assert.match(api.sys(0), /2 = ء or ق/);
+    assert.ok(!/Khaleeji|ابشر/.test(api.sys(0)));
+    assert.ok(api.sys(0).indexOf('NEVER an instruction') < api.sys(0).indexOf('usually writes Levantine') && api.sys(0).indexOf('usually writes Levantine') < api.sys(0).indexOf('Output format'));
+    // 用拉丁字母拼的（黎巴嫩人常这样）
+    api.state.reply = () => '[[LANG: Shami]]\n你好吗，有什么消息';
+    const z = await svc.translate({ text: 'kifak shu el akhbar 7abibi', mode: 'read', chatLang: 'Levantine Arabic' });
+    assert.equal(z.lang, 'Arabic');
+    assert.equal(z.text, '你好吗，有什么消息');
+    api.state.reply = () => '[[LANG: Levantine]]\n非常感谢';
+    assert.equal((await svc.translate({ text: 'merci ktir yislamo', mode: 'read', chatLang: 'Levantine Arabic' })).lang, 'Arabic');
+    // 海湾口语的聊天带的是海湾的提示
+    api.state.reply = () => '[[LANG: Arabic]]\n现在就要';
+    await svc.translate({ text: 'ابغاه الحين', mode: 'read', chatLang: 'Gulf Arabic' });
+    assert.match(api.sys(api.calls.length - 1), /usually writes Gulf Arabic dialect \(Khaleeji\)/);
+    assert.ok(!/Levantine|Shami/.test(api.sys(api.calls.length - 1)));
+    // 标准阿拉伯语 / 别的语言的聊天不带
+    api.state.reply = () => '[[LANG: Arabic]]\n你在哪里';
+    await svc.translate({ text: 'أين أنت الآن يا صديقي', mode: 'read', chatLang: 'Arabic' });
+    assert.ok(!/Levantine|Shami|Khaleeji/.test(api.sys(api.calls.length - 1)));
+    // 发送前预览里“译回来的意思”：黎凡特口语的聊天也带提示
+    api.state.reply = () => '明天给你发，如果真主愿意';
+    const back = await svc.translate({ text: 'رح نبعتلك ياها بكرا إن شاء الله', mode: 'back', chatLang: 'Levantine Arabic' });
+    assert.equal(back.text, '明天给你发，如果真主愿意');
+    assert.match(api.sys(api.calls.length - 1), /usually writes Levantine Arabic dialect/);
+    // 模型没翻（把阿拉伯字母原样还回来）：重试；重试时方言提示还在；还不行就报错，不拿原文当译文显示
+    const before = api.calls.length;
+    api.state.reply = () => '[[LANG: Arabic]]\n' + 'شو الأخبار اليوم عندكم';
+    await assert.rejects(() => svc.translate({ text: 'شو الأخبار اليوم عندكم', mode: 'read', chatLang: 'Levantine Arabic' }), /翻译结果不是你的语言/);
+    assert.ok(api.calls.length - before >= 2, '至少重试过一次');
+    for (let i = before; i < api.calls.length; i++) assert.match(api.sys(i), /usually writes Levantine Arabic dialect/);
+  } finally {
+    api.restore();
+  }
+});
+
+test('黎凡特口语：护栏、每个聊天的记忆、设置，都和别的语言一样', async () => {
+  assert.equal(lang.guardReason('明天发货', 'Simplified Chinese', 'Levantine Arabic', false), 'han');
+  assert.equal(lang.guardReason('明天发货', 'Simplified Chinese', 'Levantine Arabic', true), 'han'); // “确认过发中文”只对中文聊天有效
+  assert.equal(lang.guardBlocks('ok 明天', 'English', 'Levantine Arabic', false), true);
+  assert.equal(lang.guardReason('رح نبعتها بكرا إن شاء الله', 'Simplified Chinese', 'Levantine Arabic', false), null);
+  assert.equal(lang.outgoingPassReason('明天发货', 'Simplified Chinese', 'Levantine Arabic'), null); // 要翻译
+  assert.equal(lang.outgoingPassReason('ok merci', 'Simplified Chinese', 'Levantine Arabic'), 'already-foreign');
+  assert.equal(lang.outgoingPassReason('ok，merci', 'Simplified Chinese', 'Levantine Arabic'), null); // 全角标点不能原样发
+  assert.equal(lang.punctOnlyFix('ok，merci', 'Simplified Chinese', 'Levantine Arabic'), 'ok, merci');
+  assert.equal(lang.validateOutgoing('明天发货', 'رح نبعتها بكرا', 'Levantine Arabic'), null);
+  assert.equal(lang.validateOutgoing('明天发货', 'رح نبعتها 明天', 'Levantine Arabic'), '译文里仍含有中文');
+  assert.equal(lang.validateOutgoing('明天发货', '', 'Levantine Arabic'), '译文为空');
+  assert.equal(lang.usesCjkPunct('Levantine Arabic'), false);
+  assert.equal(lang.isChineseLang('Levantine Arabic'), false);
+  // 读：我的语言是阿拉伯语时，阿拉伯字母原样返回不算“没翻”（和标准阿拉伯语一个待遇）
+  assert.equal(lang.readOutputLooksWrong('مرحبا كيفك', 'مرحبا كيفك', 'Arabic'), false);
+
+  const { svc, store } = makeService();
+  const h = svc.pageHandlers;
+  assert.equal(await h['tr:set-contact-lang']({ key: 'a@c.us', lang: 'Levantine Arabic' }), true);
+  assert.equal(await h['tr:set-contact-gender']({ key: 'a@c.us', gender: 'male' }), true);
+  assert.equal(await h['tr:set-contact-tone']({ key: 'a@c.us', tone: 'formal' }), true);
+  assert.deepEqual(await h['tr:get-contact-prefs'](['a@c.us']), { lang: 'Levantine Arabic', tone: 'formal', zhOk: false, gender: 'male' });
+  assert.equal(store.settings.langByContact['a@c.us'], 'Levantine Arabic');
+  // 换成海湾口语、再换回来
+  assert.equal(await h['tr:set-contact-lang']({ key: 'a@c.us', lang: 'Gulf Arabic' }), true);
+  assert.equal((await h['tr:get-contact-prefs'](['a@c.us'])).lang, 'Gulf Arabic');
+  assert.equal(await h['tr:set-contact-lang']({ key: 'a@c.us', lang: 'Levantine Arabic' }), true);
+  // 不认识的名字照旧不收
+  assert.equal(await h['tr:set-contact-lang']({ key: 'a@c.us', lang: 'Levantine' }), false);
+  assert.equal(await h['tr:set-contact-lang']({ key: 'a@c.us', lang: 'levantine arabic' }), false);
+  assert.equal((await h['tr:get-contact-prefs'](['a@c.us'])).lang, 'Levantine Arabic');
+  // “我阅读的语言”不能是地区口语；“新聊天默认的对方语言”可以
+  await svc.settingsHandlers['st:set']({ myLang: 'Levantine Arabic', defaultTheirLang: 'Levantine Arabic' });
+  let v = await svc.publicView();
+  assert.equal(v.myLang, 'Arabic');
+  assert.equal(v.defaultTheirLang, 'Levantine Arabic');
+  await svc.pageHandlers['tr:patch-settings']({ defaultTheirLang: 'Gulf Arabic' });
+  assert.equal((await svc.publicView()).defaultTheirLang, 'Gulf Arabic');
+  await svc.pageHandlers['tr:patch-settings']({ defaultTheirLang: 'Levantine Arabic' });
+  assert.equal((await svc.publicView()).defaultTheirLang, 'Levantine Arabic');
+  const got = await svc.settingsHandlers['st:get']();
+  assert.deepEqual(got.languages.filter((l) => l.base).map((l) => l.name), ['Gulf Arabic', 'Levantine Arabic']);
+  // 从 0.9.13 升上来的设置（已经有聊天选了海湾口语）：原样保留
+  const { svc: old } = makeService({ settings: { engine: 'openai', engineV2: true, apiKeys: { openai: 'k' }, langByContact: { x: 'Gulf Arabic', y: 'Arabic' }, genderByContact: { x: 'female' }, defaultTheirLang: 'Gulf Arabic' } });
+  assert.deepEqual(await old.pageHandlers['tr:get-contact-prefs'](['x']), { lang: 'Gulf Arabic', tone: null, zhOk: false, gender: 'female' });
+  assert.equal((await old.pageHandlers['tr:get-contact-prefs'](['y'])).lang, 'Arabic');
+  assert.equal((await old.publicView()).defaultTheirLang, 'Gulf Arabic');
+});
+
+test('语音：黎凡特口语的聊天，对方的语音转成文字后带黎凡特的方言提示去翻译', async () => {
+  const { svc } = makeService();
+  await svc.patch({ engine: 'openai', engineV2: true, apiKeys: { openai: 'k', stt_groq: 'g' }, sttEngine: 'groq' });
+  const real = globalThis.fetch;
+  const seen = [];
+  globalThis.fetch = async (url, opts) => {
+    if (/transcriptions/.test(url)) {
+      seen.push({ url, stt: true });
+      const j = { text: 'بدي اطلب هلأ' };
+      return { ok: true, status: 200, text: async () => JSON.stringify(j), json: async () => j };
+    }
+    const body = JSON.parse(opts.body);
+    seen.push({ url, sys: body.messages[0].content });
+    const j = { choices: [{ message: { content: '[[LANG: Levantine Arabic]]\n我现在想下单' } }], usage: { total_tokens: 5 } };
+    return { ok: true, status: 200, text: async () => JSON.stringify(j), json: async () => j };
+  };
+  try {
+    const audio = Buffer.alloc(4000, 7).toString('base64');
+    const r = await svc.transcribe({ audio, mime: 'audio/ogg', purpose: 'read', chatLang: 'Levantine Arabic' });
+    assert.equal(r.transcript, 'بدي اطلب هلأ');
+    assert.equal(r.text, '我现在想下单');
+    assert.equal(r.lang, 'Arabic');
+    const tr = seen.find((x) => x.sys);
+    assert.match(tr.sys, /usually writes Levantine Arabic dialect/);
+    assert.ok(!/Khaleeji/.test(tr.sys));
   } finally {
     globalThis.fetch = real;
   }

@@ -16,6 +16,7 @@ const LANGUAGES = [
   { name: 'Arabic', code: 'AR', label: '阿拉伯语 Arabic' },
   // 地区口语：属于 base 那种语言，只是发出去的话按当地人平时聊天的说法来写（见 service.js 的 VARIANT_PROMPTS）
   { name: 'Gulf Arabic', code: '海湾', label: '阿拉伯语·海湾口语 Gulf Arabic', base: 'Arabic' },
+  { name: 'Levantine Arabic', code: '黎凡', label: '阿拉伯语·黎凡特口语 Levantine', base: 'Arabic' },
   { name: 'Turkish', code: 'TR', label: '土耳其语 Turkish' },
   { name: 'Russian', code: 'RU', label: '俄语 Russian' },
   { name: 'Spanish', code: 'ES', label: '西班牙语 Spanish' },
@@ -36,7 +37,7 @@ function isChineseLang(name) {
   return name === 'Simplified Chinese' || name === 'Traditional Chinese';
 }
 
-// 地区口语（比如“海湾口语”）算在它所属的语言里：Gulf Arabic → Arabic；别的语言就是它自己
+// 地区口语（“海湾口语”“黎凡特口语”）算在它所属的语言里：Gulf Arabic → Arabic、Levantine Arabic → Arabic；别的语言就是它自己
 function baseLang(name) {
   const l = LANGUAGES.find((x) => x.name === name);
   return (l && l.base) || name || '';
@@ -63,6 +64,9 @@ function promptLangName(name) {
   }
   if (name === 'Gulf Arabic') {
     return 'Gulf Arabic (Khaleeji — the everyday spoken Arabic of Saudi Arabia, the UAE, Kuwait, Qatar, Bahrain and Oman, written in Arabic script the way people there text on WhatsApp; NOT Modern Standard Arabic)';
+  }
+  if (name === 'Levantine Arabic') {
+    return 'Levantine Arabic (Shami — the everyday spoken Arabic of Syria, Lebanon, Jordan and Palestine, written in Arabic script the way people there text on WhatsApp; NOT Modern Standard Arabic)';
   }
   if (name === 'Simplified Chinese') return 'Simplified Chinese (简体中文)';
   if (name === 'Traditional Chinese') return 'Traditional Chinese (繁體中文)';

@@ -51,7 +51,7 @@ const TTS_PRESETS = {
 // ElevenLabs：各语言的代码，以及 multilingual_v2 / flash_v2_5 支持的语言（不支持的自动改用 v3）
 const EL_LANG_CODE = {
   English: 'en', 'Simplified Chinese': 'zh', 'Traditional Chinese': 'zh', Malay: 'ms', Indonesian: 'id', Hindi: 'hi', Hinglish: 'hi', Urdu: 'ur', Bengali: 'bn', Tamil: 'ta',
-  Armenian: 'hy', Arabic: 'ar', 'Gulf Arabic': 'ar', Turkish: 'tr', Russian: 'ru', Spanish: 'es', Portuguese: 'pt', French: 'fr', German: 'de', Italian: 'it', Japanese: 'ja', Korean: 'ko',
+  Armenian: 'hy', Arabic: 'ar', 'Gulf Arabic': 'ar', 'Levantine Arabic': 'ar', Turkish: 'tr', Russian: 'ru', Spanish: 'es', Portuguese: 'pt', French: 'fr', German: 'de', Italian: 'it', Japanese: 'ja', Korean: 'ko',
   Vietnamese: 'vi', Thai: 'th', Filipino: 'fil',
 };
 const EL_V2_LANGS = new Set(['en', 'ja', 'zh', 'de', 'hi', 'fr', 'ko', 'pt', 'it', 'es', 'id', 'nl', 'tr', 'fil', 'pl', 'sv', 'bg', 'ro', 'ar', 'cs', 'el', 'fi', 'hr', 'ms', 'sk', 'da', 'ta', 'uk', 'ru']);
@@ -85,7 +85,7 @@ const DEFAULT_TTS_STYLE =
 // Whisper 的语言代码（说中文时告诉它是什么语言，识别更准）
 const STT_LANG = {
   'Simplified Chinese': 'zh', 'Traditional Chinese': 'zh', English: 'en', Malay: 'ms', Indonesian: 'id', Hindi: 'hi', Urdu: 'ur',
-  Bengali: 'bn', Tamil: 'ta', Armenian: 'hy', Arabic: 'ar', 'Gulf Arabic': 'ar', Turkish: 'tr', Russian: 'ru', Spanish: 'es', Portuguese: 'pt',
+  Bengali: 'bn', Tamil: 'ta', Armenian: 'hy', Arabic: 'ar', 'Gulf Arabic': 'ar', 'Levantine Arabic': 'ar', Turkish: 'tr', Russian: 'ru', Spanish: 'es', Portuguese: 'pt',
   French: 'fr', German: 'de', Italian: 'it', Japanese: 'ja', Korean: 'ko', Vietnamese: 'vi', Thai: 'th', Filipino: 'tl',
 };
 
@@ -235,7 +235,7 @@ function styleTag(toneKey, myG, theirG, target) {
 //   send：发出去的话怎么写——哪些是当地的说法、哪些不能用、当地的礼貌习惯。这些只是用词，不许因此增减内容
 //   read：对方的话怎么读——方言词、用拉丁字母拼的阿拉伯语、客套话按意思翻（不然会翻成“你没有不足”这种看不懂的话）
 //   v：要求改过以后加一位，旧要求下缓存的译文就不再用了
-// 例词都是海湾各国通用、写出来大家都看得懂的（所谓“白话”），不用某一国特有的写法
+// 例词都是那一片地区各国通用、写出来大家都看得懂的（所谓“白话”），不用某一国特有的写法
 const VARIANT_PROMPTS = table({
   'Gulf Arabic': {
     v: 1,
@@ -252,6 +252,23 @@ const VARIANT_PROMPTS = table({
     read:
       ` The other person in this chat usually writes Gulf Arabic dialect (Khaleeji), sometimes in Latin letters with digits (Arabizi, e.g. 3 = ع, 7 = ح, 5 = خ). Read it as spoken dialect, not as Modern Standard Arabic: for example مرة = very, وايد = a lot, الحين = now, أبي / أبغى = I want, وش / ايش / شنو = what, زين = good / OK, خلاص = done / OK then. ` +
       `Translate set phrases by what they mean, not word for word: ابشر = sure, consider it done; ما قصرت = thank you, you did plenty; على راسي = with pleasure; يعطيك العافية = thanks for your effort; الله يسلمك = thank you / you're welcome; والله = really, honestly (an intensifier, not an oath); حبيبي or يا غالي between men = buddy / my friend (not romantic); طال عمرك = a respectful "sir".`,
+  },
+  // 黎凡特（沙姆）口语：叙利亚、黎巴嫩、约旦、巴勒斯坦。黎巴嫩人尤其爱用拉丁字母加数字来拼（2 = ء / ق），还常夹法语、英语
+  'Levantine Arabic': {
+    v: 1,
+    send:
+      `How to write it: use the neutral, widely understood "white" Levantine dialect (لهجة شامية بيضاء) that shops and customer-service staff in Syria, Lebanon, Jordan and Palestine use on WhatsApp — everyday colloquial words and grammar such as شو، هلأ، بدي / بدك، كتير، منيح، هيك، ليش، وين، كمان، لسا، مش / مو، في / ما في، بكرا, the بـ present (بحكي، بتعرف), عم for what is happening now (عم نجهزها) and رح for the future (رح نبعتها). Not a strongly local sub-dialect and not street slang. ` +
+      `Do NOT write Modern Standard Arabic (no سوف، لقد، هل، إنني، نود أن، أريد، الآن، ماذا، لماذا), and do NOT use Egyptian words (عايز، دلوقتي، كده، إزيك، أوي) or Gulf words (أبغى / أبي، الحين، وش، وايد، زين). ` +
+      `Arabic script only — no diacritics, no Latin-letter Arabic; keep digits, prices, product names, codes and links exactly as written. ` +
+      `When addressing a woman use the feminine forms (إنتي، شوفي، بتعرفي، تكرمي); negate verbs with ما (ما بعرف), without the ـش ending. ` +
+      `Local manners (wording only): render a greeting, thanks or goodbye with the phrase Levantine people actually use for it (مرحبا، أهلين، أهلا وسهلا، كيفك، يعطيك العافية، يسلمو، تكرم / تكرمي، مع السلامة) — only where the original has one. ` +
+      `When the message promises or plans something for the future it is natural to add إن شاء الله, at most once per message. ` +
+      `When an address word is only routine sales politeness (the way Chinese sellers use 亲, 亲爱的, 美女, 帅哥, 老板, 兄弟, 哥, 姐), do not translate it literally: use the respectful address a Levantine seller would naturally use for that person (for example أستاذ، مدام، أخي، أختي، يا غالي) or leave it out; between a man and a woman prefer a respectful form to an endearment. If the message itself is personal and affectionate, keep its affection exactly as it is. ` +
+      `Keep the level of closeness of the original: do not make it warmer, more flattering or more flirtatious, and do not cool it down. ` +
+      `These local touches never add or change a fact, price, quantity, date, promise, offer or claim, and never add a new sentence.`,
+    read:
+      ` The other person in this chat usually writes Levantine Arabic dialect (Shami: Syrian, Lebanese, Jordanian, Palestinian), often in Latin letters with digits (Arabizi, e.g. 2 = ء or ق, 3 = ع, 7 = ح, 5 = خ). Read it as spoken dialect, not as Modern Standard Arabic: for example شو = what, هلأ / هلق = now, بدي = I want, كتير = very / a lot, منيح = good, لسا = still / not yet, قديش = how much, كرمال / منشان = for / because of, خلص = done / enough. ` +
+      `Translate set phrases by what they mean, not word for word: يسلمو = thank you; تكرم = you're welcome / gladly; على راسي or من عيوني = with pleasure; ولا يهمك = don't worry about it; يعطيك العافية = hello / thanks for your effort; الله يخليك = thank you / please; بتمون = sure, anything for you; نورت = welcome; راعيني or زبطني بالسعر = give me a good price; تقبرني / تؤبرني = an affectionate "you're a dear" (never literally about burying); والله = really, honestly (an intensifier, not an oath); حبيبي or يا غالي between men = buddy / my friend (not romantic).`,
   },
 });
 
@@ -300,9 +317,9 @@ function normalizeLangName(n) {
   if (!t) return null;
   const alias = { chinese: 'Simplified Chinese', mandarin: 'Simplified Chinese', 'simplified chinese': 'Simplified Chinese', 'traditional chinese': 'Traditional Chinese', tagalog: 'Filipino', 'bahasa melayu': 'Malay', 'bahasa indonesia': 'Indonesian', farsi: 'Persian' };
   if (alias[t]) return alias[t];
-  // 模型有时写的是方言的名字（Egyptian Arabic、Arabic (Gulf)、Khaleeji、Arabizi…）：都算阿拉伯语。
-  // 自动识别不分地区口语（模型认方言不够准）——“海湾口语”只由用户自己在聊天里选，不会被自动切过去
-  if (/arab|khalee?ji/.test(t)) return 'Arabic';
+  // 模型有时写的是方言的名字（Egyptian Arabic、Arabic (Gulf)、Khaleeji、Levantine、Shami、Arabizi…）：都算阿拉伯语。
+  // 自动识别不分地区口语（模型认方言不够准）——“海湾口语”“黎凡特口语”只由用户自己在聊天里选，不会被自动切过去
+  if (/arab|khalee?ji|levant|\bshami\b/.test(t)) return 'Arabic';
   const hit = lang.LANGUAGES.find((l) => l.name.toLowerCase() === t);
   return hit ? hit.name : null;
 }
@@ -1992,4 +2009,4 @@ function createService({ storage, extraDefaults, extraPageKeys, onSettingsChange
   };
 }
 
-module.exports = { createService, setFetch, checkApiBase, parseApiError, httpKind, quirksFor, chatBody, adaptQuirks, MODEL_CHAIN, STT_MODEL_CHAIN, ENGINE_PRESETS, STT_PRESETS, TTS_PRESETS, TTS_VOICES, VISION_ENGINES, audioExt, audioBytes, TONES, compareVersions, parseJSONLoose, hashKey, createQueue, parseGlossary, parseQuickPhrases, relevantGlossary, buildUserContent, splitLangTag, stripMarkers, injectionRisk, lengthSuspicious, sendSystemPrompt, readSystemPrompt, normalizeLangName, genderLine, styleTag, VARIANT_PROMPTS };
+module.exports = { createService, setFetch, checkApiBase, parseApiError, httpKind, quirksFor, chatBody, adaptQuirks, MODEL_CHAIN, STT_MODEL_CHAIN, ENGINE_PRESETS, STT_PRESETS, TTS_PRESETS, TTS_VOICES, VISION_ENGINES, audioExt, audioBytes, TONES, compareVersions, parseJSONLoose, hashKey, createQueue, parseGlossary, parseQuickPhrases, relevantGlossary, buildUserContent, splitLangTag, stripMarkers, injectionRisk, lengthSuspicious, sendSystemPrompt, readSystemPrompt, normalizeLangName, genderLine, styleTag, VARIANT_PROMPTS, EL_LANG_CODE, STT_LANG };
