@@ -8,23 +8,38 @@ const { T, setLang } = require('./i18n');
 // 翻译引擎。0.9.11 起主引擎是 OpenAI（做 ChatGPT 的那家），DeepSeek 做备用：
 // 两个都填了 Key 时，主引擎出错（没填 Key、余额不足、连不上……）会自动改用另一个，见 createService 里的 runModel。
 // 模型名以各家官方文档为准（2026-12 核对）：
-//   OpenAI：gpt-6.1-terra（中间一档，每百万 token 输入 1 美元 / 输出 5 美元）；小一档的 gpt-6-luna 便宜约 10 倍，大一档的 gpt-6.2-sol 贵 1 倍。
+//   OpenAI：0.9.15 起默认用最小的一档 gpt-6-luna（每百万 token 输入 0.1 美元 / 输出 0.5 美元；官方说它“最省钱，适合目标明确、量大的任务”，
+//           能关掉思考，也能看图）。大一档的 gpt-6.1-terra（1 / 5 美元，0.9.11～0.9.14 的默认）更准，贵约 10 倍；
+//           再大一档的 gpt-6.2-sol（2 / 10 美元）贵约 20 倍，而且不能关掉思考。想用大的，在设置 → 高级 → 模型名里填。
 //           旧的 gpt-4o-mini 官方定于 2027-01-14 停用
 //   DeepSeek：官方文档现在只列 deepseek-flash / deepseek-v4-pro；我们一直在用的旧名字 deepseek-chat 目前还能用，
 //             所以先保持不动，等它真被关掉时自动换成 deepseek-flash（见 MODEL_CHAIN）
 const ENGINE_PRESETS = {
-  openai: { label: 'OpenAI（ChatGPT）', short: 'OpenAI', apiBase: 'https://api.openai.com/v1', model: 'gpt-6.1-terra' },
+  openai: { label: 'OpenAI（ChatGPT）', short: 'OpenAI', apiBase: 'https://api.openai.com/v1', model: 'gpt-6-luna' },
   deepseek: { label: 'DeepSeek', short: 'DeepSeek', apiBase: 'https://api.deepseek.com', model: 'deepseek-chat' },
   gemini: { label: 'Google Gemini', short: 'Gemini', apiBase: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-2.5-flash' },
   custom: { label: '自定义（OpenAI 兼容接口）', short: '自定义接口', apiBase: '', model: '' },
 };
 
-// 默认模型被服务商停用、或者这个账号用不了时，按顺序换成排在它后面的（只往更便宜的方向换，不会偷偷换成更贵的）。
-// 只有服务商明确说“没有这个模型”时才换，换了以后本次运行内记住，并在日志和页面上提示
+// 用的模型被服务商停用、或者这个账号用不了时，按顺序换成排在它后面的（只往更便宜的方向换，不会偷偷换成更贵的）。
+// 只有服务商明确说“没有这个模型”时才换，换了以后本次运行内记住，并在日志和页面上提示。
+// OpenAI 现在的默认（gpt-6-luna）排在最后：它用不了时不会换成贵 10 倍的 terra，而是交给备用引擎（DeepSeek），没有备用就报错
 const MODEL_CHAIN = {
   openai: ['gpt-6.1-terra', 'gpt-6-luna'],
   deepseek: ['deepseek-chat', 'deepseek-flash'],
 };
+// 以前当过默认的型号。默认型号换了以后，用旧默认型号存下来的译文照样用：缓存里按现在的型号找不到时，再按旧型号的键找一次。
+// 不然升级后每条看过的消息都要重翻一遍，自己发出去的话下面显示的不再是自己写的原话（会被重新“翻回来”），手动修正过的译文也跟着丢。
+// 只在“现在用的就是默认型号”时这样做——自己在设置里填了别的型号的人，要看的就是那个型号翻出来的东西
+const FORMER_DEFAULT_MODELS = {
+  openai: ['gpt-6.1-terra'],
+};
+// 查缓存时依次用哪些型号名：现在的在最前（新翻的、手动修正的、点“换一种”重翻的都记在它名下，所以总是先用它们）
+function cacheModels(api) {
+  const preset = ENGINE_PRESETS[api.engine];
+  const former = FORMER_DEFAULT_MODELS[api.engine];
+  return preset && former && api.model === preset.model ? [api.model, ...former.filter((m) => m !== api.model)] : [api.model];
+}
 // 官方文档里已经写明“停用”的旧名字：接口对它报“请求有问题”（400 / 422）但没说清原因时，也换成新名字试一次
 const RETIRED_NAMES = new Set(['deepseek-chat', 'deepseek-reasoner']);
 
@@ -1453,7 +1468,9 @@ function createService({ storage, extraDefaults, extraPageKeys, onSettingsChange
     const c = await cache();
     const gloss = parseGlossary(s.glossary);
     const key = bytesKey('img', [s.myLang, api.model], bytes);
-    const hit = force ? undefined : c.get(key);
+    let hit = force ? undefined : c.get(key);
+    // 按现在的型号没找到：再看看以前的默认型号有没有翻过这张图（见 cacheModels）
+    if (hit === undefined && !force) hit = cacheLookup(c, cacheModels(api).slice(1).map((m) => bytesKey('img', [s.myLang, m], bytes)));
     if (hit !== undefined) return { text: hit, cached: true };
     const type = /^image\//.test(String(mime || '')) ? mime : bytes[0] === 0x89 ? 'image/png' : bytes[0] === 0x47 ? 'image/gif' : bytes[0] === 0x52 ? 'image/webp' : 'image/jpeg';
     let b64 = '';
@@ -1477,6 +1494,14 @@ function createService({ storage, extraDefaults, extraPageKeys, onSettingsChange
   }
 
   // ---- 缓存 ----
+  // 按顺序找：第一个有记录（并且过得了 ok 检查）的键算数（见 cacheModels）
+  function cacheLookup(c, keys, ok) {
+    for (const k of keys) {
+      const v = c.get(k);
+      if (v !== undefined && (!ok || ok(v))) return v;
+    }
+    return undefined;
+  }
   async function cache() {
     if (!cacheMap) {
       cacheMap = new Map();
@@ -1640,8 +1665,9 @@ function createService({ storage, extraDefaults, extraPageKeys, onSettingsChange
       if (mode === 'back' && !lang.hasLetters(src)) return { text: src };
       const g = relevantGlossary(gloss, src, true);
       const detect = mode === 'read' && s.autoDetectLang;
-      const key = mode === 'read' ? readKey(s, api, src, gloss) : hashKey([mode, s.myLang, api.model, src, g.map((x) => x.join('=')).join('|')]);
-      const hit = force ? undefined : c.get(key);
+      const keyFor = (model) => (mode === 'read' ? readKey(s, { model }, src, gloss) : hashKey([mode, s.myLang, model, src, g.map((x) => x.join('=')).join('|')]));
+      const key = keyFor(api.model);
+      const hit = force ? undefined : cacheLookup(c, cacheModels(api).map(keyFor));
       if (hit !== undefined) {
         const v = hit && typeof hit === 'object' ? hit : { t: hit, l: null };
         return { text: v.t, lang: v.l, cached: true };
@@ -1693,10 +1719,11 @@ function createService({ storage, extraDefaults, extraPageKeys, onSettingsChange
     const myG = GENDERS[s.myGender] ? s.myGender : '';
     const theirG = GENDERS[theirGender] ? theirGender : '';
     const g = relevantGlossary(gloss, src, false);
-    const key = hashKey(['send', target, styleTag(toneKey, myG, theirG, target), api.model, src, g.map((x) => x.join('=')).join('|')]);
+    const keyFor = (model) => hashKey(['send', target, styleTag(toneKey, myG, theirG, target), model, src, g.map((x) => x.join('=')).join('|')]);
+    const key = keyFor(api.model);
     const tidy = (t) => (lang.usesCjkPunct(target) ? t : lang.normalizeCjkPunct(t));
-    let out = force ? undefined : c.get(key);
-    if (out !== undefined && lang.validateOutgoing(src, out, target)) out = undefined; // 旧缓存里不合格的结果不用
+    // 缓存里的译文照样要过检查：不合格的（夹着中文、空的）不用，接着看下一个，都不行就重新翻
+    let out = force ? undefined : cacheLookup(c, cacheModels(api).map(keyFor), (v) => !lang.validateOutgoing(src, v, target));
     if (out === undefined) {
       const system = sendSystemPrompt(target, { tone: toneKey, hasContext: ctx.length > 0, glossary: g, myGender: myG, theirGender: theirG });
       out = tidy(stripMarkers(await ask({ system, prompt: buildUserContent(src, ctx), timeoutMs: 25000, retries: 1, temperature: force ? 0.8 : undefined }, 'high')));
@@ -2009,4 +2036,4 @@ function createService({ storage, extraDefaults, extraPageKeys, onSettingsChange
   };
 }
 
-module.exports = { createService, setFetch, checkApiBase, parseApiError, httpKind, quirksFor, chatBody, adaptQuirks, MODEL_CHAIN, STT_MODEL_CHAIN, ENGINE_PRESETS, STT_PRESETS, TTS_PRESETS, TTS_VOICES, VISION_ENGINES, audioExt, audioBytes, TONES, compareVersions, parseJSONLoose, hashKey, createQueue, parseGlossary, parseQuickPhrases, relevantGlossary, buildUserContent, splitLangTag, stripMarkers, injectionRisk, lengthSuspicious, sendSystemPrompt, readSystemPrompt, normalizeLangName, genderLine, styleTag, VARIANT_PROMPTS, EL_LANG_CODE, STT_LANG };
+module.exports = { createService, setFetch, checkApiBase, parseApiError, httpKind, quirksFor, chatBody, adaptQuirks, MODEL_CHAIN, STT_MODEL_CHAIN, ENGINE_PRESETS, STT_PRESETS, TTS_PRESETS, TTS_VOICES, VISION_ENGINES, audioExt, audioBytes, TONES, compareVersions, parseJSONLoose, hashKey, createQueue, parseGlossary, parseQuickPhrases, relevantGlossary, buildUserContent, splitLangTag, stripMarkers, injectionRisk, lengthSuspicious, sendSystemPrompt, readSystemPrompt, normalizeLangName, genderLine, styleTag, VARIANT_PROMPTS, EL_LANG_CODE, STT_LANG, FORMER_DEFAULT_MODELS, cacheModels };

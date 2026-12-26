@@ -128,11 +128,11 @@ test('OpenAI 做主引擎：第一次请求就是对的写法（不用试错）�
     const back = await svc.translate({ text: 'Hello, friend!!', mode: 'read' });
     assert.equal(back.text, '你好，朋友');
     assert.equal(calls.length, 2); // 两次翻译 = 两次请求，没有多余的失败请求
-    assert.ok(calls.every((c) => c.url === 'https://api.openai.com/v1/chat/completions' && c.body.model === 'gpt-6.1-terra' && c.body.reasoning_effort === 'none' && !('temperature' in c.body) && !('max_tokens' in c.body)));
+    assert.ok(calls.every((c) => c.url === 'https://api.openai.com/v1/chat/completions' && c.body.model === 'gpt-6-luna' && c.body.reasoning_effort === 'none' && !('temperature' in c.body) && !('max_tokens' in c.body)));
     // “测试连接”会说明实际用的是哪个模型（能关掉思考的型号不会多出那句提醒）
     const t = await svc.settingsHandlers['st:test']({});
-    assert.match(t, /gpt-6\.1-terra/);
-    assert.ok(!/思考/.test(t));
+    assert.match(t, /模型：gpt-6-luna/);
+    assert.ok(!/思考|用不了/.test(t));
   } finally {
     S.setFetch(null);
   }
@@ -361,9 +361,9 @@ test('DeepSeek 悄悄把旧名字改成“先思考再回答”：发现后自�
   }
 });
 
-test('OpenAI 的默认模型这个账号用不了：自动换成便宜一档的，提示用户，并记住；保存设置后重新试', async () => {
+test('自己填了大一档的 gpt-6.1-terra、这个账号用不了：自动换成便宜一档的，提示用户，并记住；保存设置后重新试', async () => {
   const { svc, logs } = makeSvc();
-  await svc.patch({ apiKeys: { openai: 'sk-o' } });
+  await svc.patch({ engine: 'openai', model: 'gpt-6.1-terra', apiKeys: { openai: 'sk-o' } });
   let allowed = ['gpt-6-luna'];
   const calls = fakeApi((c) => openaiRules(c, { models: allowed }) || reply('Hello'));
   try {
@@ -380,24 +380,26 @@ test('OpenAI 的默认模型这个账号用不了：自动换成便宜一档的�
     const t = await svc.settingsHandlers['st:test']({});
     assert.match(t, /模型：gpt-6-luna/);
     assert.match(t, /gpt-6\.1-terra 用不了/);
-    // 账号开通权限后，保存一次设置就重新用默认模型
+    // 账号开通权限后，保存一次设置就重新用自己填的那个模型
     allowed = ['gpt-6.1-terra', 'gpt-6-luna'];
-    await svc.settingsHandlers['st:set']({ engine: 'openai', apiKeys: { openai: 'sk-o' } });
+    await svc.settingsHandlers['st:set']({ engine: 'openai', model: 'gpt-6.1-terra', apiKeys: { openai: 'sk-o' } });
     const r3 = await svc.translate({ text: '再见', mode: 'send', targetLang: 'English' });
     assert.equal(calls[calls.length - 1].body.model, 'gpt-6.1-terra');
     assert.equal(r3.notice, null);
   } finally {
     S.setFetch(null);
   }
-  // 不会偷偷换成更贵的：自己填了最便宜的那个，它没了就报错
-  const b = makeSvc();
-  await b.svc.patch({ engine: 'openai', model: 'gpt-6-luna', apiKeys: { openai: 'sk-o' } });
-  const calls2 = fakeApi((c) => openaiRules(c, { models: ['gpt-6.1-terra'] }) || reply('Hello'));
-  try {
-    await assert.rejects(() => b.svc.translate({ text: '你好', mode: 'send', targetLang: 'English' }), /gpt-6-luna/);
-    assert.equal(calls2.length, 1);
-  } finally {
-    S.setFetch(null);
+  // 不会偷偷换成更贵的：最便宜的那个（现在的默认，或者自己填的）没了就报错，不去试 terra
+  for (const model of ['', 'gpt-6-luna']) {
+    const b = makeSvc();
+    await b.svc.patch({ engine: 'openai', model, apiKeys: { openai: 'sk-o' } });
+    const calls2 = fakeApi((c) => openaiRules(c, { models: ['gpt-6.1-terra'] }) || reply('Hello'));
+    try {
+      await assert.rejects(() => b.svc.translate({ text: '你好', mode: 'send', targetLang: 'English' }), /gpt-6-luna/);
+      assert.deepEqual(calls2.map((c) => c.body.model), ['gpt-6-luna'], JSON.stringify(model));
+    } finally {
+      S.setFetch(null);
+    }
   }
 });
 
@@ -770,7 +772,7 @@ test('识图：主引擎（OpenAI）还没填 Key 时，提示要填哪个 Key�
   try {
     const r = await svc.translateImage({ image: new Uint8Array(200).fill(7), mime: 'image/png' });
     assert.equal(r.text, '图里的字');
-    assert.equal(calls[0].body.model, 'gpt-6.1-terra');
+    assert.equal(calls[0].body.model, 'gpt-6-luna'); // 看图翻译和文字翻译用同一个型号（默认 gpt-6-luna，它能看图）
     assert.equal(calls[0].body.max_completion_tokens, 3000);
     assert.ok(!('temperature' in calls[0].body));
     assert.equal(calls[0].body.messages[1].content[1].type, 'image_url');
